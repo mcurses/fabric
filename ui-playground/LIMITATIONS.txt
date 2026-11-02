@@ -10,8 +10,10 @@ Basic geometric World patches ARE captured and reapplied when affected cells
 rebuild. It would be inaccurate to say overrides are entirely unimplemented.
 However, this is not identity-aware rebasing: if an upstream commit moves, replaces,
 or removes an overridden source, there is no complete conflict-resolution model.
-Ownership of additions is approximated by footprints/nearest reference. Overlaps
-and nested references can be ambiguous. Slot patch routing/reset/stitch exists,
+Ownership of additions is approximated by template footprints; outside them,
+additions become persistent World rows. Overlaps and nested references can be
+ambiguous. World snapshots preserve internal wires; cross-row wire ownership
+is not a complete persistent connection model. Slot patch routing/reset/stitch exists,
 but arbitrary multi-level nested ownership is not solved. Whole-neighbor stitching
 back into multiple source templates is not implemented. Wire-only changes have no
 separate review rows. Generated scanner/filter/Cybersyn behavior is intentionally

@@ -1,6 +1,8 @@
+local world_persistence=require('world-persistence')
 script.on_event(defines.events.on_tick,function(e)
-  if storage.finished then return end
+  if storage.finished and not script.test_arg then return end
   local mode=script.test_arg
+  if mode=='world-persistence' or mode=='world-persistence-check' then world_persistence.tick(e,mode);return end
   if (mode~='persistence' and mode~='handover' and mode~='handover-check') or e.tick%30~=0 then return end
   local p=game.get_player(1);if not p or remote.call('fabric-ui-test','busy') then return end
   if mode=='handover' and not storage.prepared then

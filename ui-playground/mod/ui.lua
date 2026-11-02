@@ -333,6 +333,7 @@ function M.refresh_rows(player,state)
     local label=player.gui.screen[row_name(item.id)].contents.item_name
     label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](Preview)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
     label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches").."\nClick to locate and inspect"
+    if item.world_snapshot then label.tooltip="World · recorded instance content\nClick to inspect or save as a template" end
   end
   for _, element in pairs(player.gui.screen.children) do
     if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end

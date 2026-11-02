@@ -64,7 +64,8 @@ function M.show(player,state,id)
   local source,editing=source_for(state,id);if not source then return end
   if editing then M.changes(source,true) elseif state.workspace=='world' then R.scan_patches({state.camera_area});source=source_for(state,id);if not source then return end end
   state.override_selected=id
-  state.review_changes=editing and M.changes(source) or source.patches or {}
+  local world_row=source.world_snapshot~=nil
+  state.review_changes=world_row and D.compare(S.empty(),source.world_snapshot) or (editing and M.changes(source) or source.patches or {})
   local panel=player.gui.screen[M.panel_name]
   if not panel then
     panel=player.gui.screen.add{type='frame',name=M.panel_name,direction='vertical'};panel.style.width=420
@@ -73,7 +74,7 @@ function M.show(player,state,id)
     panel.location={x=math.max(0,math.min((origin.x+420*scale+edge)/2,player.display_resolution.width-420*scale)),y=math.max(0,origin.y)}
   end
   panel.clear()
-  components.titlebar(panel,{title=editing and 'Template Changes' or 'Patches',close_tags={action=editing and 'edit_exit' or 'overrides_close',id=id}})
+  components.titlebar(panel,{title=world_row and 'World' or (editing and 'Template Changes' or 'Patches'),close_tags={action=editing and 'edit_exit' or 'overrides_close',id=id}})
   local subject=panel.add{type='flow',direction='horizontal',name='patch_subject'};subject.style.vertical_align='center'
   subject.add{type='label',caption=source.name,style='bold_label'}.style.maximal_width=340
   if not editing and source.template_id then
@@ -95,13 +96,18 @@ function M.show(player,state,id)
     local e=c.after or c.before
     if e then row.add{type='label',caption='('..e.position.x..', '..e.position.y..')'}.style.font_color={.7,.7,.7} end
     local gap=row.add{type='empty-widget'};gap.style.horizontally_stretchable=true
-    if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not next(source.slot_assignments or {}),tooltip='Stitch this change into the source template'} end
-    row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},tooltip='Discard this change'}
+    if not editing and not source.neighbor and not world_row then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not next(source.slot_assignments or {}),tooltip='Stitch this change into the source template'} end
+    if not world_row then row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},tooltip='Discard this change'} end
     local function hover(el) el.raise_hover_events=true;for _,child in ipairs(el.children) do hover(child) end end;hover(row)
   end
+  if world_row then
+    panel.add{type='label',caption='Recorded automatically · retained across template commits'}.style.maximal_width=388
+    panel.add{type='button',caption='Save as Template',tags={action='world_convert',id=id},enabled=#state.review_changes>0}.style.width=388
+  else
   local actions=components.action_stack(panel,id,{{caption='Stitch into Template',icon='stitch',action=editing and 'edit_commit' or 'patch_commit'},
     {caption='Discard Changes',icon='reset',action=editing and 'edit_discard' or 'patch_discard'}},#state.review_changes>0 and not source.neighbor)
   if not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
+  end
   panel.bring_to_front()
   M.preview(player,state,id)
 end

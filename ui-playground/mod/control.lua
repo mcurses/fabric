@@ -41,7 +41,7 @@ local function sandbox(p)
 end
 local function open_editor(p,s)
   s.pending_order=nil;s.pending_neighbors=nil;s.pending_slots=nil;s.drag=nil;world.clear(s)
-  sandbox(p);library.close(p);sync(p,s);ui.build(p,s);p.gui.screen[ui.root].bring_to_front();ui.raise_rows(p,s)
+  sandbox(p);library.close(p);sync(p,s);if s.workspace=='world' then R.scan_patches();sync(p,s) end;ui.build(p,s);p.gui.screen[ui.root].bring_to_front();ui.raise_rows(p,s)
 end
 local function tick_job()
   if storage.fabric_job and not storage.fabric_job.error then jobs.tick(handle_click,function(p,job)
@@ -119,7 +119,7 @@ script.on_event(defines.events.on_tick,function(e)
         safe(p,function() ui.layout(p,s,nil,true) end)
       end
       if e.tick%6==0 and s.workspace=='world' and not s.drag and not s.pending_order and not s.placement and s.world_dirty then
-        safe(p,function() R.scan_patches();s.world_dirty=false;if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end end)
+        safe(p,function() R.scan_patches();sync(p,s);s.world_dirty=false;if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end end)
       end
     end
   end
@@ -209,6 +209,7 @@ handle_click=function(e)
     elseif a=='category_new' then metadata.new_category(p)
     elseif a=='category_close' then metadata.close_category(p)
     elseif a=='category_create' then metadata.create_category(p,s)
+    elseif a=='world_convert' then metadata.show_world(p,s,t.id)
     elseif a=='metadata_save' then
       local saved,created=metadata.save(p,s)
       if saved then if created then library.close(p);ui.build(p,s) end;refresh(p,s);if p.gui.screen[library.name] then library.show(p,s) end end
@@ -381,6 +382,11 @@ end)
 -- Enabled only by the disposable integration-test profile.
 if script.active_mods['fabric-ui-test-driver'] then
   remote.add_interface('fabric-ui-test',{
+    stage_order=function(index,ids)
+      local p=game.get_player(index);local s=state(p);local by_id={};for _,r in ipairs(s.items) do by_id[r.id]=r end
+      local preview={};for _,id in ipairs(ids) do preview[#preview+1]=assert(by_id[id]) end
+      s.pending_order={preview=preview};ui.refresh_rows(p,s);ui.layout(p,s)
+    end,
     prepare_handover=function(index)
       local p=game.get_player(index);local catalog=handover.prepare(p);open_editor(p,state(p));return catalog
     end,

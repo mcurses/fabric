@@ -93,6 +93,25 @@ function M.create_category(player,state)
   M.close_category(player)
   return true
 end
+function M.show_world(player,state,id)
+  local cell=state.camera_area;if not cell then return end
+  runtime.scan_patches({cell})
+  local ref;for _,r in ipairs(cell.items) do if r.id==id and r.world_snapshot then ref=r end end
+  if not ref then return end
+  M.close(player)
+  local panel=player.gui.screen.add{type='frame',name=M.name,direction='vertical',tags={world_ref=id,world_cell=cell.id}}
+  panel.style.width=380
+  components.titlebar(panel,{title='Save World as Template',close_tags={action='metadata_close'}})
+  panel.add{type='label',caption='Name',style='caption_label'}
+  panel.add{type='textfield',name='template_name',text='World'}.style.width=348
+  panel.add{type='label',caption='Icon',style='caption_label'}
+  panel.add{type='choose-elem-button',name='template_icon',elem_type='signal'}.elem_value={type='item',name='landfill'}
+  panel.add{type='label',caption='Category',style='caption_label'}
+  panel.add{type='drop-down',name='category',items=workspaces.categories(state),selected_index=1}.style.width=348
+  panel.add{type='label',caption='Replaces this World row at the same position in the list.'}.style.maximal_width=348
+  panel.add{type='button',caption='Save as Template',tags={action='metadata_save'}}.style.width=348
+  panel.auto_center=true
+end
 function M.validate(player) return true end
 function M.save(player,state)
   local panel=player.gui.screen[M.name]
@@ -116,6 +135,10 @@ function M.save(player,state)
   local category=workspaces.categories(state)[panel.category.selected_index]
   local signal=panel.template_icon.elem_value
   local icon=signal and ((signal.type=="virtual" and "virtual-signal" or (signal.type or "item")).."/"..signal.name) or "item/blueprint"
+  if panel.tags.world_ref then
+    runtime.convert_world(player,runtime.store().cells[panel.tags.world_cell],panel.tags.world_ref,{name=name,category=category,icon=icon})
+    M.close(player);return true,false
+  end
   if panel.tags.creating then
     local origin=panel.origin_picker.tags.ids[panel.origin_picker.selected_index]
     local options={origin_id=origin~=0 and origin or nil,is_origin=panel.origin_template.state,
