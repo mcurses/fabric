@@ -136,7 +136,6 @@ function M.conflicts(player,state,snapshot,center)
     elseif after then
       local data
       if state.camera_area then data=runtime.reference_snapshot(state.camera_area,ref)
-      elseif ref.world_snapshot then data=ref.world_snapshot
       elseif ref.template_id then data=snapshots.transform(runtime.flatten(ref.template_id,ref.slot_assignments),ref) end
       if data then for _,entity in ipairs(data.entities or {}) do later[#later+1]=entity end end
     end

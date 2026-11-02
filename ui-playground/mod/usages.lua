@@ -40,7 +40,7 @@ function M.list(target)
     end
   end end
   for _,cell in ipairs(db.cells) do
-    for _,ref in ipairs(cell.items) do if ref.template_id and not ref.neighbor then
+    for _,ref in ipairs(cell.items) do if not ref.neighbor then
       for _,path in ipairs(paths(ref.template_id,target,nil,ref.slot_assignments)) do
         local position=S.point(path.position,ref)
         result[#result+1]={name=cell.name,icon=R.template(ref.template_id).icon,cell=cell.id,position=position,via=path.via,kind='World instances'}

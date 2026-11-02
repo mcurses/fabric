@@ -42,49 +42,6 @@ local function commit(p)
   action(p,'template_changes');assert(p.gui.screen.fabric_ui_overrides)
   action(p,'edit_commit')
 end
-local function test_world_content(p)
-  action(p,'world');p.teleport({4800,0},game.surfaces['Fabric World']);action(p,'edit_current');action(p,'create_instance')
-  local cell_id=#inspect(p).cells;local sf=p.surface
-  local function cell() return inspect(p).cells[cell_id] end
-  local function worlds() local out={};for _,r in ipairs(cell().items) do if r.world_snapshot then out[#out+1]=r end end;return out end
-  local chest=sf.create_entity{name='wooden-chest',position={4812.5,12.5},force=p.force};assert(chest)
-  action(p,'edit_current')
-  assert(#worlds()==1 and cell().items[#cell().items].world_snapshot,'Unowned additions create a last World row')
-  local first=worlds()[1].id
-  assert(chest.valid and not remote.call('fabric-ui-test','busy'),'Recording never rebuilds')
-  action(p,'edit_current');assert(#worlds()==1 and #worlds()[1].world_snapshot.entities==1,'Repeated scan is idempotent')
-  -- A later template obscures the World chest without deleting its saved content.
-  action(p,'add');choose(p,p.gui.screen.fabric_ui_add_template.template_picker,origin_id);action(p,'placement_confirm')
-  assert(not sf.find_entity('wooden-chest',{4812.5,12.5}),'Later template wins the overlap')
-  assert(#worlds()[1].world_snapshot.entities==1,'Hidden World content remains recorded')
-  local added=sf.create_entity{name='wooden-chest',position={4845.5,45.5},force=p.force};assert(added)
-  action(p,'edit_current');assert(#worlds()==2,'New unowned edits after World was lowered create a new last row')
-  local second=worlds()[2].id
-  sf.set_tiles{{name='stone-path',position={4846,46}}};action(p,'edit_current')
-  assert(#worlds()==2 and #worlds()[2].world_snapshot.tiles==1,'Newest World accumulates entities and tiles')
-  source(p,origin_id)
-  local source_t=inspect(p).catalog[origin_id]
-  p.surface.create_entity{name='small-lamp',position={source_t.center.x+14.5,source_t.center.y+14.5},force=p.force}
-  commit(p);action(p,'world');p.teleport({4800,0},sf);action(p,'edit_current')
-  assert(#worlds()==2 and #worlds()[1].world_snapshot.entities==1,'Source commits preserve hidden World contents')
-  assert(sf.find_entity('wooden-chest',{4845.5,45.5}),'Source commits preserve visible World contents')
-  local ids={};for _,r in ipairs(cell().items) do if r.id~=first then ids[#ids+1]=r.id end end;ids[#ids+1]=first
-  remote.call('fabric-ui-test','stage_order',p.index,ids);action(p,'apply_order')
-  assert(sf.find_entity('wooden-chest',{4812.5,12.5}),'Raising World restores previously obscured content')
-  -- Editing an existing World entity updates its owning row, not a new layer.
-  local real=sf.find_entity('wooden-chest',{4845.5,45.5});real.destroy();action(p,'edit_current')
-  local rows=worlds();assert(#rows==2 and #rows[1].world_snapshot.entities==0,'Deleting World content updates its original row')
-  local row=find(p.gui.screen,function(el)return el.tags.fabric_ui_row and el.tags.id==first end)
-  remote.call('fabric-ui-test','click',p.index,row.contents.item_name)
-  action(p,'world_convert',first)
-  p.gui.screen.fabric_ui_metadata.template_name.text='World converted example'
-  action(p,'metadata_save')
-  local after=cell();local converted=after.items[#after.items]
-  assert(converted.id==first and converted.template_id and not converted.world_snapshot,'Conversion replaces the same ordered row')
-  assert(sf.find_entity('wooden-chest',{4812.5,12.5}),'Conversion retains placement')
-  assert(#worlds()==1,'Conversion does not leave a duplicate World layer')
-  log('WORLD_CONTENT_RECORD_PRIORITY_REAPPLY_CONVERT_PASS')
-end
 local function test_slots(p)
   -- Configure a slot-compatible template by selecting a real owned entity.
   source(p,origin_id)
@@ -459,7 +416,6 @@ script.on_event(defines.events.on_tick,function(e)
     remote.call('fabric-ui-test','leave',p.index,storage.preview_element)
     assert(inspect(p).preview_count==storage.draft_ghost_count,'Leaving restores the persistent draft ghosts')
     log('PERSISTENT_MULTI_SLOT_HOVER_PASS')
-    test_world_content(p)
     local button=p.gui.top.add{type='button',caption='Cleanup test templates',tags={action='cleanup_templates'}}
     remote.call('fabric-ui-test','click',p.index,button);remote.call('fabric-ui-test','drain',p.index)
     for _,t in ipairs(inspect(p).catalog) do assert(not t.name:lower():find('test',1,true),'Test templates removed') end

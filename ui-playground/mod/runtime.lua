@@ -1,4 +1,3 @@
-local WorldContent=require('world_content')
 local S=require('__fabric-ui-playground__/snapshots')
 local D=require('__fabric-ui-playground__/diff')
 local G=require('__fabric-ui-playground__/ghosts')
@@ -43,26 +42,54 @@ local function surface(name)
   return game.surfaces[name] or game.create_surface(name,{width=0,height=0,peaceful_mode=true,
     autoplace_settings={entity={treat_missing_as_default=false,settings={}},decorative={treat_missing_as_default=false,settings={}}}})
 end
+-- Retire the experimental World layer without changing the visible map.
+-- Keep full snapshots (including currently hidden content) for recovery.
+function M.retire_world_rows()
+  local db=storage.fabric_snapshot;if not db then return false end
+  local changed=false
+  for _,cell in ipairs(db.cells or {}) do
+    local removed={};local keep={}
+    for index,ref in ipairs(cell.items) do
+      if ref.world_snapshot then
+        db.retired_world_rows=db.retired_world_rows or {}
+        db.retired_world_rows[#db.retired_world_rows+1]={cell=cell.id,index=index,ref=S.copy(ref)}
+        removed[ref.id]=true;changed=true
+      else keep[#keep+1]=ref end
+    end
+    if next(removed) then
+      local baseline=cell.baseline
+      if baseline then
+        local deletions={}
+        for _,e in ipairs(baseline.entities or {}) do
+          if removed[(cell.owners or {})[e.name..'@'..D.key(e)]] then deletions[#deletions+1]={before=e} end
+        end
+        for _,t in ipairs(baseline.tiles or {}) do
+          if removed[(cell.owners or {})['tile/'..t.name..'@'..D.key(t)]] then deletions[#deletions+1]={before=t,tile=true} end
+        end
+        cell.baseline=D.apply(baseline,deletions)
+      end
+      for k,owner in pairs(cell.owners or {}) do if removed[owner] then cell.owners[k]=nil end end
+      cell.items=keep
+    end
+  end
+  if changed then M.scan_patches() end
+  return changed
+end
 function M.store() return storage.fabric_snapshot end
 function M.template(id) return M.store().templates[id] end
 function M.ref_name(ref)
-  if ref.world_snapshot then return "World" end
   if ref.neighbor_group then return "Neighbors" end
   if ref.neighbor then local c=M.store().cells[ref.neighbor];return 'Neighbor · '..c.name end
   local t=M.template(ref.template_id);return t and t.name or 'Missing template'
 end
 local function prepare_ref(ref)
   ref.name=M.ref_name(ref)
-  ref.icon=ref.world_snapshot and 'item/landfill' or (ref.neighbor and 'utility/expand' or M.template(ref.template_id).icon)
+  ref.icon=ref.neighbor and 'utility/expand' or M.template(ref.template_id).icon
   ref.overrides={};ref.override_fixture_v2=true
   return ref
 end
 function M.catalog()
   local out={};for _,id in ipairs(M.store().order) do out[#out+1]=M.template(id) end;return out
-end
-function M.reference_layers(ref)
-  if ref.world_snapshot then return {{snapshot=ref.world_snapshot}} end
-  return M.layers(ref.template_id,nil,ref.slot_assignments)
 end
 function M.layers(id,seen,assignments)
   seen=seen or {};assert(not seen[id],'Recursive template reference')
@@ -199,7 +226,7 @@ function M.render_editor(player,t,own)
   S.place(sf,player.force,own or t.snapshot,area.center)
   for _,ref in ipairs(t.children) do
     prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
-    for _,layer in ipairs(ref.preview_only and {} or M.reference_layers(ref)) do
+    for _,layer in ipairs(ref.preview_only and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
       for _,e in ipairs(S.place(sf,player.force,S.transform(layer.snapshot,ref),area.center)) do
         group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
       end
@@ -230,7 +257,7 @@ local function cell_layers(cell)
   local layers={}
   for _,ref in ipairs(cell.items) do
     if not ref.neighbor then
-      for _,l in ipairs(M.reference_layers(ref)) do layers[#layers+1]={snapshot=S.transform(l.snapshot,ref),key=ref.id} end
+      for _,l in ipairs(M.layers(ref.template_id,nil,ref.slot_assignments)) do layers[#layers+1]={snapshot=S.transform(l.snapshot,ref),key=ref.id} end
     end
   end
   return layers
@@ -288,14 +315,13 @@ function M.collapse_neighbors(cell)
   cell.items=ordered
 end
 function M.reference_snapshot(cell,ref)
-  if ref.world_snapshot then return S.copy(ref.world_snapshot) end
   if ref.neighbor_group then
     local result=S.empty()
     for _,member in ipairs(ref.members) do for _,e in ipairs(M.reference_snapshot(cell,member).entities) do result.entities[#result.entities+1]=e end end
     return result
   end
   local result=S.empty();result.wires={}
-  local layers=ref.neighbor and cell_layers(M.store().cells[ref.neighbor]) or M.reference_layers(ref)
+  local layers=ref.neighbor and cell_layers(M.store().cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
   local center=ref.neighbor and M.store().cells[ref.neighbor].center or cell.center
   for _,layer in ipairs(layers) do
     local data=ref.neighbor and S.copy(layer.snapshot) or S.transform(layer.snapshot,ref)
@@ -333,9 +359,34 @@ local function classify_slots(cell,ref)
   end
 end
 function M.scan_patches(cells)
-  WorldContent.scan(cells)
-  for _,cell in ipairs(cells or M.store().cells) do
-    for _,ref in ipairs(cell.items) do if ref.template_id and not ref.neighbor then classify_slots(cell,ref) end end
+  local db=M.store()
+  for _,cell in ipairs(cells or db.cells) do
+    if cell.baseline then
+      local current=S.capture(db.world_surface,game.forces.player,cell.bounds,cell.center)
+      local changes=D.compare(cell.baseline,current)
+      local old={};local footprints={}
+      for _,ref in ipairs(cell.items) do if not ref.neighbor then footprints[ref.id]=S.bounds(M.reference_snapshot(cell,ref)) end end
+      for _,ref in ipairs(cell.items) do
+        for _,c in ipairs(ref.patches or {}) do old[D.key(c.after or c.before)]=ref.id end
+        ref.patches={}
+      end
+      for _,c in ipairs(changes) do
+        local e=c.before or c.after
+        local owner=cell.owners and cell.owners[e.name..'@'..D.key(e)] or old[D.key(e)]
+        if not owner then
+          local distance=math.huge
+          for _,ref in ipairs(cell.items) do if not ref.neighbor then
+            local b=footprints[ref.id]
+            local dx=math.max(b.left_top.x-e.position.x,0,e.position.x-b.right_bottom.x)
+            local dy=math.max(b.left_top.y-e.position.y,0,e.position.y-b.right_bottom.y)
+            local candidate=dx*dx+dy*dy+(ref.origin and 1000000 or 0)
+            if candidate<=distance then distance=candidate;owner=ref.id end
+          end end
+        end
+        for _,ref in ipairs(cell.items) do if ref.id==owner then ref.patches[#ref.patches+1]=c;break end end
+      end
+      for _,ref in ipairs(cell.items) do if not ref.neighbor then classify_slots(cell,ref) end end
+    end
   end
 end
 function M.apply_world_changes(cell,changes,reverse)
@@ -411,7 +462,7 @@ function M.rebuild_world(player)
       local group={name=M.ref_name(ref),icon=ref.icon,entities={}}
       local layers,center
       if ref.neighbor then layers=cell_layers(db.cells[ref.neighbor]);center=db.cells[ref.neighbor].center
-      else layers=M.reference_layers(ref);center=cell.center end
+      else layers=M.layers(ref.template_id,nil,ref.slot_assignments);center=cell.center end
       for _,layer in ipairs(layers) do
         local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
         for _,e in ipairs(S.place(sf,player.force,snapshot,center,cell.bounds)) do group.entities[#group.entities+1]=e end
@@ -425,7 +476,7 @@ function M.rebuild_world(player)
     for _,layer in ipairs(cell_layers(cell)) do S.rewire(sf,layer.snapshot,cell.center) end
     for _,ref in ipairs(cell.items) do
       local group=cell.groups[ref.id];group.entities={}
-      local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.reference_layers(ref)
+      local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
       local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
       for _,layer in ipairs(layers) do
         local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
@@ -473,7 +524,6 @@ function M.run_task(player,task)
     job.in_task=nil;job.prepared=nil
   elseif task.kind=='world' then
     if not db.world_origin then return end
-    if not task.prime then M.scan_patches() end
     M.neighbors()
     local sf=db.world_surface
     local cache=db.world_cell_cache_v2 or {};local candidates={};local cells={};local plans={}
@@ -496,7 +546,7 @@ function M.run_task(player,task)
     for _,cell in ipairs(db.cells) do
       local parts={};local plan={};plans[cell.id]=plan
       for _,ref in ipairs(cell.items) do
-        local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.reference_layers(ref)
+        local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
         local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
         for _,layer in ipairs(layers) do
           local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
@@ -523,6 +573,7 @@ function M.run_task(player,task)
     local outer_changed=outer_signature~=db.world_outer_signature
     db.last_rebuilt_cells=#cells
     if #cells==0 and not outer_changed then return end
+    M.scan_patches(cells)
     local tasks={}
     if outer_changed then
       for _,bounds in ipairs(db.world_outer_regions or db.world_built_regions or {}) do tasks[#tasks+1]={kind='outside_clear',bounds=bounds} end
@@ -565,7 +616,7 @@ function M.run_task(player,task)
     for _,r in ipairs(cell.items) do if r.id==task.ref then ref=r end end
     if not ref then return end
     local group=cell.groups[ref.id]
-    local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.reference_layers(ref)
+    local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
     local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
     for _,layer in ipairs(layers) do
       local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
@@ -616,7 +667,6 @@ function M.record_usage(id)
   local counts=M.usage_counts();counts[id]=(counts[id] or 0)+1
 end
 function M.add_reference(player,state,template_id,position,transform)
-  if state.workspace=='world' then M.scan_patches() end
   local db=M.store();local source=assert(M.template(template_id))
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
   assert(target,'Move the camera into an instance or template first.')
@@ -634,7 +684,6 @@ function M.add_reference(player,state,template_id,position,transform)
   return ref
 end
 function M.remove_reference(player,state,id)
-  if state.workspace=='world' then M.scan_patches() end
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
   if not target then return end
   local list=state.workspace=='collection' and target.children or target.items
@@ -643,7 +692,6 @@ function M.remove_reference(player,state,id)
   if own then target.draft_dirty=true;M.render_editor(player,target,own) else M.rebuild_world(player) end
 end
 function M.reorder(player,state,id,index)
-  if state.workspace=='world' then M.scan_patches() end
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
   if not target then return end
   local list=state.workspace=='collection' and target.children or target.items
@@ -655,7 +703,6 @@ function M.reorder(player,state,id,index)
   if own then target.draft_dirty=true;M.render_editor(player,target,own) else M.rebuild_world(player) end
 end
 function M.apply_order(player,state,order)
-  if state.workspace=='world' then M.scan_patches() end
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
   if not target then return end
   local list=state.workspace=='collection' and target.children or target.items
@@ -683,21 +730,10 @@ function M.create(player,options)
   db.next_template_id=id+1
   local t={id=id,name=options.name,icon=options.icon or 'item/blueprint',category=options.category or 'Other',
     is_template=true,is_origin=options.is_origin or false,origin_id=options.origin_id,width=w,height=h,padding=padding,
-    snapshot=S.copy(options.snapshot or S.empty()),children={},committed_refs={},version=1,edit_version=1,show_underlay=true}
+    snapshot=S.empty(),children={},committed_refs={},version=1,edit_version=1,show_underlay=true}
   db.templates[id]=t;db.order[#db.order+1]=id
   Slots.configure(t,options.slot_count or 0,options.slot_eligible)
   M.ensure_area(player,t);return t
-end
-function M.convert_world(player,cell,id,options)
-  M.scan_patches({cell})
-  local ref;for _,r in ipairs(cell.items) do if r.id==id then ref=r end end
-  assert(ref and ref.world_snapshot,'World row no longer exists')
-  options.snapshot=ref.world_snapshot;options.width=M.store().world_width;options.height=M.store().world_height
-  options.padding=32;options.is_origin=false;options.origin_id=nil
-  local t=M.create(player,options)
-  ref.world_snapshot=nil;ref.template_id=t.id;ref.x=0;ref.y=0;ref.direction=0;prepare_ref(ref)
-  M.rebuild_world(player)
-  return t
 end
 function M.assign_slot(player,state,ref_id,index,id)
   local target=state.parent_template or state.camera_area
@@ -869,5 +905,4 @@ function M.on_chunk(surface,bounds)
 end
 M.box=box
 Slots.bind(M)
-WorldContent.bind(M)
 return M

@@ -77,15 +77,9 @@ Normal Factorio saves and mods remain separate. Save your playground after editi
    **Apply order** performs one rebuild. The Grid is an explicit, non-removable
    ordered row too. Click a template row to inspect it; the
    small source button opens its template for editing.
-8. Edits to owned content appear as patches on their contributing reference. Reset a patch to
+8. World edits appear as patches on their contributing reference. Reset a patch to
    restore the world entity, or stitch it into its source template. Patches survive
    rebuilding/reordering. Removing a reference requires confirmation.
-   Unowned additions outside template footprints are recorded in a **World** row
-   at the bottom (highest priority), without rebuilding. If that row is no longer
-   last, new additions create another World row. Edits to existing World content
-   update its original row. Saved content survives being hidden by later rows and
-   template commits. Click World to inspect it or **Save as Template**, replacing
-   that row in place.
 9. The pencil edits names, icons, and categories. **Fabric Settings** chooses the
    World Origin Template; a replacement must have the already-established cell
    dimensions. Applying it rebuilds World.
@@ -124,8 +118,6 @@ placements and slot selections update that ranking. Outside any World cell,
 ./ui-playground/smoke.sh integration
 # Also check an existing save, without modifying the original:
 FABRIC_TEST_SAVE=/absolute/path/to/save.zip ./ui-playground/smoke.sh integration
-# Save/reload a recorded World row in a disposable copy of a starter save:
-./ui-playground/prepare-handover.sh /absolute/path/to/starter.zip /tmp/world-check world-persistence
 ```
 
 Tests run with the real dependencies in a temporary profile. They check original

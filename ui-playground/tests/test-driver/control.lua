@@ -1,8 +1,6 @@
-local world_persistence=require('world-persistence')
 script.on_event(defines.events.on_tick,function(e)
-  if storage.finished and not script.test_arg then return end
+  if storage.finished then return end
   local mode=script.test_arg
-  if mode=='world-persistence' or mode=='world-persistence-check' then world_persistence.tick(e,mode);return end
   if (mode~='persistence' and mode~='handover' and mode~='handover-check') or e.tick%30~=0 then return end
   local p=game.get_player(1);if not p or remote.call('fabric-ui-test','busy') then return end
   if mode=='handover' and not storage.prepared then
@@ -11,6 +9,14 @@ script.on_event(defines.events.on_tick,function(e)
   end
   if mode=='handover' and storage.saved_tick and e.tick<=storage.saved_tick+60 then return end
   local state=remote.call('fabric-ui-test','inspect',p.index)
+  if mode=='persistence' then
+    local patches=0
+    for _,cell in ipairs(state.cells) do
+      patches=patches+cell.patches
+      for _,ref in ipairs(cell.items) do assert(not ref.world_snapshot,'Experimental World rows must be retired') end
+    end
+    if state.retired_world_rows>0 then assert(patches>0,'Visible World content becomes ordinary patches');log('WORLD_RETIREMENT_PASS') end
+  end
   local names={};for _,t in ipairs(state.catalog) do names[t.name]=t end
   assert(names['The Grid'] and names['The Grid'].is_origin)
   assert(names['Bayspine Requester'] and names['Bayspine Provider'] and names['Bay spine'])

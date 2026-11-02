@@ -56,7 +56,7 @@ function M.select_camera(player,state)
   end
   for _,ref in ipairs(state.items) do
     ref.name=R.ref_name(ref)
-    if ref.world_snapshot then ref.icon='item/landfill' elseif not ref.neighbor then ref.icon=R.template(ref.template_id).icon end
+    if not ref.neighbor then ref.icon=R.template(ref.template_id).icon end
   end
   state.next_id=db.next_ref
   state.contexts[state.workspace].items=state.items

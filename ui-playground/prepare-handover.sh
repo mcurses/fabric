@@ -3,7 +3,6 @@ set -euo pipefail
 SOURCE=$(cd "$(dirname "$0")" && pwd)
 INPUT=${1:?Usage: prepare-handover.sh source-save.zip output-directory}
 OUT=${2:?Provide output-directory}
-MODE=${3:-handover}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 QA=$(mktemp -d "${TMPDIR:-/tmp}/fabric-handover.XXXXXX")
@@ -18,12 +17,12 @@ python3 - "$QA/mods/mod-list.json" <<'PY'
 import json,sys
 p=sys.argv[1];j=json.load(open(p));j['mods'].append({'name':'fabric-ui-test-driver','enabled':True});open(p,'w').write(json.dumps(j))
 PY
-python3 - "$QA" "$BIN" "$INPUT" "$OUT" "$MODE" <<'PYRUN'
+python3 - "$QA" "$BIN" "$INPUT" "$OUT" <<'PYRUN'
 import json,sys,subprocess,time,socket,signal
 from pathlib import Path
-qa,binary,source,out,mode=sys.argv[1:];qa=Path(qa);out=Path(out)
+qa,binary,source,out=sys.argv[1:];qa=Path(qa);out=Path(out)
 p=qa/'mods/fabric-ui-test-driver/control.lua'
-p.write_text(p.read_text().replace('local mode=script.test_arg',"local mode=script.test_arg or "+repr(mode)))
+p.write_text(p.read_text().replace('local mode=script.test_arg',"local mode=script.test_arg or 'handover'"))
 settings=qa/'server-settings.json'
 settings_data=json.loads((Path(binary).parent.parent/'data/server-settings.example.json').read_text())
 settings_data.update({'name':'Fabric isolated save preparation','description':'Local disposable save preparation','visibility':{'public':False,'lan':False},'require_user_verification':False,'auto_pause':False,'autosave_interval':0})
@@ -48,5 +47,5 @@ import shutil
 shutil.copy2(qa/'saves/fabric-handover.zip',out/'starter.zip')
 PYRUN
 cp "$QA/script-output/handover-catalog.json" "$OUT/catalog.json"
-"$BIN" --config "$QA/config.ini" --mod-directory "$QA/mods" --test-save "$OUT/starter.zip" --test-arg "${MODE}-check" --test-ticks 1200 > "$OUT/reload-check.log" 2>&1
+"$BIN" --config "$QA/config.ini" --mod-directory "$QA/mods" --test-save "$OUT/starter.zip" --test-arg handover-check --test-ticks 1200 > "$OUT/reload-check.log" 2>&1
 echo "Prepared and verified: $OUT/starter.zip"
