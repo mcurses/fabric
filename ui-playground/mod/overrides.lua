@@ -35,9 +35,15 @@ function M.apply_tuning(player,state) end
 function M.count(item) local n=0;for _,c in ipairs(item.patches or {}) do if not c.slot then n=n+1 end end;return n end
 function M.changes(t,force)
   if t.review_cache and not force then return t.review_cache end
-  local current=R.capture(t)
+  local current,observed=R.capture(t)
   t.draft_dirty=t.area and R.signature(current)~=t.area.baseline or false
-  local changes=D.compare(t.snapshot,current)
+  local area=t.area
+  local changes
+  if area and area.review_observed and observed then
+    changes=D.compare(area.review_baseline,current,area.review_observed,observed)
+  else
+    changes=D.compare(t.snapshot,current)
+  end
   local ref_change=#t.children~=#t.committed_refs
   for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) then ref_change=true end end
   if ref_change then changes[#changes+1]={kind='References',reference=true} end
@@ -78,6 +84,9 @@ function M.show(player,state,id)
   subject.add{type='label',caption=source.name,style='bold_label'}.style.maximal_width=340
   if not editing and source.template_id then
     subject.add{type='sprite-button',name='go_to_template',sprite='utility/export_slot',style='mini_button_aligned_to_text_vertically_when_centered',tags={action='patch_template',id=id},tooltip='Edit source template in collection'}
+    if state.camera_area and not source.origin and not state.review_slot then
+      subject.add{type='button',caption='Placement',tags={action='placement_edit',id=id}}
+    end
   end
   local list=panel.add{type='scroll-pane',name='change_list',horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
   list.style.width=388;list.style.maximal_height=300
@@ -102,6 +111,24 @@ function M.show(player,state,id)
   local actions=components.action_stack(panel,id,{{caption='Stitch into Template',icon='stitch',action=editing and 'edit_commit' or 'patch_commit'},
     {caption='Discard Changes',icon='reset',action=editing and 'edit_discard' or 'patch_discard'}},#state.review_changes>0 and not source.neighbor)
   if not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
+  if editing then
+    local versions=R.version_numbers(source)
+    if #versions>1 then
+      local items={}
+      for _,version in ipairs(versions) do items[#items+1]='Version '..version end
+      local controls=panel.add{type='flow',direction='horizontal'}
+      controls.add{type='drop-down',name='version_picker',items=items,selected_index=#items,tags={versions=versions}}
+      controls.add{type='button',caption='Load into draft',tags={action='edit_checkout',id=source.id}}
+    end
+    local record_controls=panel.add{type='flow',direction='horizontal'}
+    if source.library_binding then
+      record_controls.add{type='button',caption='Refresh from Game blueprint',tags={action='edit_refresh_blueprint',id=source.id}}
+    else
+      local label=record_controls.add{type='textfield',name='blueprint_label',tooltip='Enter the exact label of an existing blueprint in the Game library'}
+      label.style.width=170
+      record_controls.add{type='button',caption='Bind Game blueprint',tags={action='edit_bind_blueprint',id=source.id}}
+    end
+  end
   panel.bring_to_front()
   M.preview(player,state,id)
 end
@@ -112,9 +139,7 @@ function M.edit(player,state,id,change,action)
   local selected=change and {changes[change]} or changes
   world.clear(state)
   if editing then
-    if action=='edit_commit' then R.commit(player,source)
-    elseif action=='edit_discard' then R.discard(player,source)
-    elseif action=='change_reset' then
+    if action=='change_reset' then
       if selected[1].reference then source.children=S.copy(source.committed_refs)
       else R.render_editor(player,source,D.apply(R.capture(source),selected,true)) end
       R.check_dirty(source)

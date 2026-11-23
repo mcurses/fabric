@@ -1,3 +1,8 @@
+if script.test_arg=='gui-row-stability' then
+  require('gui_row_stability')
+  return
+end
+
 script.on_event(defines.events.on_tick,function(e)
   if storage.finished then return end
   local mode=script.test_arg

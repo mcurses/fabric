@@ -29,3 +29,21 @@ and estimates is written?
 **Q10. How Commit recognises a moved or replaced piece** (D21 needs it): spike S5 recommends 0-things tags plus
 `unit_number`, Fabric move and replace tools, and Commit blocked on anything unclear (`06-spike-results.md`). Seppi
 and Max to decide.
+
+## Map variants and overrides
+
+On 2026-11-20 Seppi left map variants open. Fabric has no agreed variant UI or
+selection model. For the first playable scope, evaluate whether existing
+instance overrides cover the concrete examples, such as using infinity
+chests in one setup and steel chests in another. A dedicated variant model
+can be decided once a real workflow exceeds what overrides can express.
+
+## Sandbox authoring in a regular game
+
+Keep the Template World as a sandbox for free authoring, even when Fabric is
+installed in a regular save. Sandbox stock stays in the Template World.
+Committing a template updates instance plans.
+On the play surface, building and dismantling use Factorio's normal robot,
+material, and logistics rules. Keep Instant build as an explicit sandbox
+option for now. Revisit whether to remove it after playtesting. Achievement
+compatibility is outside the scope of this item.

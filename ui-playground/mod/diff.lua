@@ -18,8 +18,47 @@ function M.signature(entity,position)
   if e.name=='ghost-scanner-ia' or e.name=='cybersyn2-combinator' then e.control_behavior=nil end
   return stable(e)
 end
-function M.compare(before,after)
+-- Snapshot-local blueprint numbers index exact engine observations. They are
+-- never used to match objects across captures.
+local function compare_observed(before, after, before_ids, after_ids)
+  local changes, available = {}, {}
+  for _, entity in ipairs(after.entities or {}) do
+    local observed = after_ids[entity.entity_number]
+    if observed then
+      local matches = available[observed.id] or {}
+      matches[#matches + 1] = entity
+      available[observed.id] = matches
+    end
+  end
+  local used, seen = {}, {}
+  for _, old in pairs(before_ids) do seen[old.id] = (seen[old.id] or 0) + 1 end
+  for _, entity in ipairs(before.entities or {}) do
+    local old = before_ids[entity.entity_number]
+    local matches = old and available[old.id]
+    local target = matches and #matches == 1 and seen[old.id] == 1 and matches[1]
+    local new = target and after_ids[target.entity_number]
+    if new and (new.unit == old.unit or new.continued) then
+      used[target] = true
+      if M.key(entity) ~= M.key(target) then
+        changes[#changes + 1] = {kind = 'Moved', before = entity, after = target, before_observation = old, after_observation = new}
+      elseif M.signature(entity) ~= M.signature(target) then
+        changes[#changes + 1] = {kind = 'Changed', before = entity, after = target, before_observation = old, after_observation = new}
+      end
+    else
+      changes[#changes + 1] = {kind = 'Deleted', before = entity, before_observation = old}
+    end
+  end
+  for _, entity in ipairs(after.entities or {}) do
+    if not used[entity] then changes[#changes + 1] = {kind = 'Added', after = entity, after_observation = after_ids[entity.entity_number]} end
+  end
+  return changes
+end
+
+function M.compare(before,after,before_ids,after_ids)
   local changes,removed,added={}, {}, {}
+  if before_ids and after_ids then
+    changes = compare_observed(before, after, before_ids, after_ids)
+  else
   local used={};local index={}
   for i,b in ipairs(after.entities or {}) do
     local key=b.name..'@'..M.key(b)..':'..(b.direction or 0);index[key]=index[key] or {};table.insert(index[key],i)
@@ -48,6 +87,7 @@ function M.compare(before,after)
     else changes[#changes+1]={kind='Deleted',before=a} end
   end
   for _,b in ipairs(added) do changes[#changes+1]={kind='Added',after=b} end
+  end
   local tiles={};for _,t in ipairs(before.tiles or {}) do tiles[M.key(t)]=t end
   for _,t in ipairs(after.tiles or {}) do
     local old=tiles[M.key(t)];tiles[M.key(t)]=nil
@@ -56,7 +96,10 @@ function M.compare(before,after)
   for _,t in pairs(tiles) do changes[#changes+1]={kind='Tile',before=t,tile=true} end
   table.sort(changes,function(a,b)
     local ap=(a.after or a.before).position;local bp=(b.after or b.before).position
-    return ap.y==bp.y and ap.x<bp.x or ap.y<bp.y
+    if ap.y ~= bp.y then return ap.y < bp.y end
+    if ap.x ~= bp.x then return ap.x < bp.x end
+    if a.kind == 'Deleted' then return b.kind ~= 'Deleted' end
+    return b.kind ~= 'Deleted' and a.kind < b.kind
   end)
   return changes
 end

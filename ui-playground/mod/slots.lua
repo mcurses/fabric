@@ -3,6 +3,7 @@
 local S=require('__fabric-ui-playground__/snapshots')
 local ghosts=require('__fabric-ui-playground__/ghosts')
 local C=require('__fabric-ui-playground__/components')
+local Preview=require('__fabric-ui-playground__/world_preview')
 local M={}
 local R,clear_preview,picker_ui
 function M.bind_picker(value) picker_ui=value end
@@ -122,7 +123,15 @@ function M.picker(player,state,id,index)
   local ref;for _,r in ipairs(state.items) do if r.id==id then ref=r end end
   if not ref then return end
   local host=runtime().template(ref.template_id)
-  picker_ui.picker(player,state,{id=id,slot=index,catalog=M.choices(host,host.slot_definitions[index])})
+  local slot=host.slot_definitions[index]
+  local target=state.camera_area
+  local focus
+  if target and not state.parent_template and slot and slot.anchor then
+    local anchor=S.point(slot.anchor.position,ref)
+    focus={x=target.center.x+anchor.x,y=target.center.y+anchor.y}
+    if not S.inside(focus,target.bounds) then focus=nil end
+  end
+  picker_ui.picker(player,state,{id=id,slot=index,catalog=M.choices(host,slot),focus=focus})
 end
 -- Author previews never enter committed layers or instance assignments.
 local function author_host(t)
@@ -174,15 +183,30 @@ function M.preview_drafts(player,state,hover)
   clear_preview(state)
   local target=state.parent_template and state.parent_template.area or state.camera_area
   if not target then return end
-  state.preview_ghosts={}
+  local db=runtime().store()
+  local robot_world=not state.parent_template and db.build_mode=='robots' and player.surface==db.world_surface
+  if robot_world then
+    state.slot_preview_objects={}
+    state.slot_preview_mode=Preview.mode(player)
+  else
+    state.preview_ghosts={}
+  end
   for _,ref in ipairs(state.items or {}) do
     local draft=state.pending_slots and state.pending_slots[ref.id]
     if draft or (hover and hover.id==ref.id) then
       local assignments=S.copy(draft and draft.assignments or ref.slot_assignments or {})
       if hover and hover.id==ref.id then assignments[hover.slot]=hover.preview_slot~=0 and hover.preview_slot or nil end
       local host=runtime().template(ref.template_id)
+      local applied=ref.slot_assignments or {}
       for _,layer in ipairs(M.layers(host,assignments)) do
-        for _,ghost in ipairs(ghosts.show(player.surface,S.transform(layer.snapshot,ref),target.center)) do state.preview_ghosts[#state.preview_ghosts+1]=ghost end
+        if robot_world then
+          if assignments[layer.slot]~=applied[layer.slot] then
+            Preview.draw(player,state.slot_preview_objects,state.slot_preview_mode,
+              S.transform(layer.snapshot,ref),target.center,{slot=layer.slot,reference=ref.id})
+          end
+        else
+          for _,ghost in ipairs(ghosts.show(player.surface,S.transform(layer.snapshot,ref),target.center)) do state.preview_ghosts[#state.preview_ghosts+1]=ghost end
+        end
       end
     end
   end
@@ -191,7 +215,11 @@ function M.draft(player,state,id,index,value)
   local ref;for _,r in ipairs(state.items or {}) do if r.id==id then ref=r end end
   if not ref then return end
   state.pending_slots=state.pending_slots or {}
-  local draft=state.pending_slots[id] or {assignments=S.copy(ref.slot_assignments or {})}
+  local draft=state.pending_slots[id]
+  if not draft then
+    local original=ref.slot_assignments or {}
+    draft={assignments=S.copy(original),expected_assignments=S.copy(original)}
+  end
   draft.assignments[index]=value~=0 and value or nil
   state.pending_slots[id]=draft
   if helpers.table_to_json(draft.assignments)==helpers.table_to_json(ref.slot_assignments or {}) then state.pending_slots[id]=nil end

@@ -58,7 +58,7 @@ function M.close(player)
     if old then old.destroy() end
   end
   for _, element in pairs(player.gui.screen.children) do
-    if element.name == M.root or element.name == overrides.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
+    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
   end
 end
 
@@ -80,7 +80,7 @@ function M.raise_rows(player,state)
   if panel then panel.bring_to_front() end
   local detail=player.gui.screen[overrides.panel_name]
   if detail then detail.bring_to_front() end
-  for _,name in ipairs({'fabric_ui_metadata','fabric_ui_category','fabric_ui_add_template','fabric_template_picker','fabric_position_picker','fabric_remove_confirm','fabric_usages','fabric_slot_picker','fabric_anchor_prompt'}) do
+  for _,name in ipairs({'fabric_ui_metadata','fabric_ui_category','fabric_ui_add_template','fabric_template_picker','fabric_position_picker','fabric_remove_confirm','fabric_edit_placement','fabric_usages','fabric_slot_picker','fabric_anchor_prompt'}) do
     local modal=player.gui.screen[name];if modal then modal.bring_to_front() end
   end
 end
@@ -285,8 +285,8 @@ local function create_row(player,item)
       local slots=row.add{type='flow',name='slots',direction='vertical'};slots.style.left_margin=24;slots.style.vertical_spacing=4;slots.style.top_margin=4
       for i,slot in ipairs(host.slot_definitions) do
         local line=slots.add{type='flow',direction='horizontal'};line.style.height=28;line.style.vertical_align='center'
-        local count=0;for _,patch in ipairs(item.patches or {}) do if patch.slot==i then count=count+1 end end
-        local label=line.add{type='label',raise_hover_events=true,caption=(slot.name or ('Slot '..i))..(count>0 and ' [color=1,0.72,0.3]•[/color]' or ''),tags={action='slot_patches',id=item.id,slot=i},tooltip=count..' slot patches · click to inspect'};label.style.width=66;label.style.height=28;label.style.vertical_align='center'
+        local label=line.add{type='label',raise_hover_events=true,tags={action='slot_patches',id=item.id,slot=i}}
+        label.style.width=66;label.style.height=28;label.style.vertical_align='center'
         local names={'Empty'};local ids={0};local selected=1
         local assignment=item.slot_assignments and item.slot_assignments[i]
         for _,t in ipairs(Slots.choices(host,slot)) do
@@ -318,6 +318,22 @@ function M.refresh_summary(player,state)
   end
 end
 
+local function update_slot_badges(row,item,host)
+  if not row.slots then return end
+  local counts={}
+  for _,patch in ipairs(item.patches or {}) do
+    if patch.slot then counts[patch.slot]=(counts[patch.slot] or 0)+1 end
+  end
+  for i,slot in ipairs(host.slot_definitions) do
+    local label=row.slots.children[i].children[1]
+    local count=counts[i] or 0
+    local caption=(slot.name or ('Slot '..i))..(count>0 and ' [color=1,0.72,0.3]•[/color]' or '')
+    local tooltip=count..' slot patches · click to inspect'
+    if label.caption~=caption then label.caption=caption end
+    if label.tooltip~=tooltip then label.tooltip=tooltip end
+  end
+end
+
 function M.refresh_rows(player,state)
   local root=player.gui.screen[M.root]
   if not root then return end
@@ -326,9 +342,10 @@ function M.refresh_rows(player,state)
     wanted[item.id]=true
     local row=player.gui.screen[row_name(item.id)]
     local host=item.template_id and runtime.template(item.template_id)
-    local revision=helpers.table_to_json({host and host.slot_definitions or {},item.slot_assignments or {},item.patches or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
+    local revision=helpers.table_to_json({host and host.slot_definitions or {},item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
     if row and row.tags.slot_revision~=revision then row.destroy();row=nil end
     if not row then create_row(player,item);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
+    update_slot_badges(row,item,host)
     local count=overrides.count(item)
     local label=player.gui.screen[row_name(item.id)].contents.item_name
     label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](Preview)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")

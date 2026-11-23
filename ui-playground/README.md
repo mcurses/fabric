@@ -1,3 +1,10 @@
+# Fabric integration
+
+See [Build and test Fabric](../docs/10-integration-testing.md) for the
+current installable build workflow and simulation interface. The
+[external simulation runner](simulation/README.md) records seeded command
+and observation traces. The November 1 handover and prototype history follow.
+
 # Current handover — 2026-11-01
 
 The clean starter drop and its setup instructions are described in

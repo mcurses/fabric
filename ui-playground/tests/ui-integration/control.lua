@@ -1,6 +1,6 @@
 local step=0
 local origin_id,child_id,origin_center,child_center
-local cursor_position
+local cursor_position,cursor_placed_tick
 local function find(root,predicate)
   if predicate(root) then return root end
   for _,child in ipairs(root.children or {}) do local got=find(child,predicate);if got then return got end end
@@ -13,6 +13,10 @@ local function action(p,name,id)
   error('Missing action '..name)
 end
 local function inspect(p) return remote.call('fabric-ui-test','inspect',p.index) end
+local function template(p,id)
+  for _,entry in ipairs(inspect(p).catalog) do if entry.id==id then return entry end end
+  error('Missing template '..id)
+end
 local function choose(p,el,index)
   el.selected_index=index;remote.call('fabric-ui-test','select',p.index,el)
 end
@@ -194,8 +198,13 @@ script.on_event(defines.events.on_tick,function(e)
     if remote.call('fabric-ui-test','busy') then return end
     origin_id=storage.origin_id;child_id=storage.child_id
     assert(inspect(p).catalog[origin_id].entities==2,'Queued commit survives Lua reload')
+    if script.test_arg=='commands' then
+      assert(not p.gui.screen.fabric_ui_playground,'Command must not reopen editor')
+      log('CLOSED_EDITOR_TARGETED_COMMIT_PASS');source(p,origin_id)
+      storage.idle_settle_tick=e.tick+12
+    end
     storage.idle_captures=inspect(p).catalog[origin_id].captures;storage.idle_tick=e.tick
-    reloaded=false;step=7;log('QUEUED_RELOAD_PASS');return
+    reloaded=false;step=storage.idle_settle_tick and 60 or 7;log('QUEUED_RELOAD_PASS');return
   end
   if reloaded then
     local db=inspect(p)
@@ -231,10 +240,16 @@ script.on_event(defines.events.on_tick,function(e)
     ghost=ghost or p.surface.find_entities_filtered{name='steel-chest',area={{child_center.x-32,child_center.y-32},{child_center.x+32,child_center.y+32}}}[1]
     assert(ghost,'Native cursor must actually place an entity')
     cursor_position=ghost.position
+    cursor_placed_tick=game.tick
     log('NATIVE_CURSOR_POS '..cursor_position.x..','..cursor_position.y..' center='..child_center.x..','..child_center.y)
     step=1;return
   elseif step==1 then
-    -- The mod finalizes native placement on the following tick.
+    local db=inspect(p)
+    assert(not (db.job and db.job.error),db.job and db.job.error)
+    if db.job or db.catalog[child_id].refs==0 then
+      assert(game.tick-cursor_placed_tick<30,'Native cursor placement did not finish its queued edit')
+      return
+    end
     step=2;return
   elseif step==2 then
     local db=inspect(p);assert(db.catalog[child_id].refs==1,'Native cursor placement must create a reference')
@@ -350,15 +365,36 @@ script.on_event(defines.events.on_tick,function(e)
     remote.call('fabric-ui-test','leave',p.index,row)
     assert(inspect(p).highlight_count>0,'Leaving diff restores all changes')
     local button=find(p.gui.screen.fabric_ui_overrides,function(el)return el.tags.action=='edit_commit' end)
-    remote.call('fabric-ui-test','click',p.index,button)
+    if script.test_arg=='commands' then
+      -- Target a different template with all editing/review UI closed.
+      action(p,'edit_exit');source(p,child_id);action(p,'close')
+      assert(not p.gui.screen.fabric_ui_playground)
+      -- Submit user intent without reading tags or invoking a GUI callback.
+      assert(not pcall(remote.call,'fabric-ui-test','submit_command',p.index,{action='edit_commit'}),'Missing target must be rejected before queuing')
+      assert(not remote.call('fabric-ui-test','busy'),'Invalid input must not reserve the queue')
+      assert(remote.call('fabric-ui-test','submit_command',p.index,{action='edit_commit',id=origin_id}))
+    else
+      remote.call('fabric-ui-test','click',p.index,button)
+      assert(p.gui.screen.fabric_loading,'Progress is visible before work begins')
+    end
     assert(remote.call('fabric-ui-test','busy'),'Commit queues work immediately')
-    assert(p.gui.screen.fabric_loading,'Progress is visible before work begins')
+    if button.valid then button.destroy() end -- Pending work must survive UI reconstruction/closure.
     storage.async_tick=e.tick;step=6
   elseif step==6 and remote.call('fabric-ui-test','busy') and e.tick>storage.async_tick+20 and not storage.resume_job then
     storage.resume_job=true;game.reload_mods();return
   elseif step==6 and not remote.call('fabric-ui-test','busy') then
     assert(e.tick>storage.async_tick+3,'Rebuild spreads across actual game ticks')
     assert(inspect(p).catalog[origin_id].entities==2,'Async commit completed')
+    if script.test_arg=='commands' then
+      assert(not p.gui.screen.fabric_ui_playground,'Command must not reopen editor')
+      log('CLOSED_EDITOR_TARGETED_COMMIT_PASS');source(p,origin_id)
+      storage.idle_settle_tick=e.tick+12
+    end
+    storage.idle_captures=inspect(p).catalog[origin_id].captures;storage.idle_tick=e.tick;step=storage.idle_settle_tick and 60 or 7
+  elseif step==60 and e.tick>=storage.idle_settle_tick then
+    -- Opening the editor schedules one legitimate refresh; measure the full
+    -- 250-tick idle interval only after that setup has settled.
+    storage.idle_settle_tick=nil
     storage.idle_captures=inspect(p).catalog[origin_id].captures;storage.idle_tick=e.tick;step=7
   elseif step==7 and e.tick>storage.idle_tick+250 then
     assert(inspect(p).catalog[origin_id].captures==storage.idle_captures,'Idle editor does not periodically capture the padded island')
@@ -423,6 +459,24 @@ script.on_event(defines.events.on_tick,function(e)
     local fresh=create(p,'Fresh after cleanup',false)
     for _,t in ipairs(inspect(p).catalog) do if retained[t.id] then assert(t.name==retained[t.id],'Creating after cleanup preserves existing IDs') end end
     log('TEMPLATE_CLEANUP_AND_CREATE_PASS')
-    log('UI_INTEGRATION_PASS');script.finish_test(true);step=100
+    if script.test_arg=='commands' then
+      local target=template(p,origin_id)
+      storage.discard_version=target.version
+      storage.discard_draft=game.surfaces['Fabric Templates'].create_entity{name='small-lamp',position={target.center.x+14.5,target.center.y+10.5},force=p.force}
+      assert(storage.discard_draft and storage.discard_draft.valid)
+      action(p,'close')
+      assert(not pcall(remote.call,'fabric-ui-test','submit_command',p.index,{action='edit_discard',template_id=origin_id,expected_version=target.version-1}))
+      assert(not remote.call('fabric-ui-test','busy'))
+      assert(remote.call('fabric-ui-test','submit_command',p.index,{action='edit_discard',template_id=origin_id,expected_version=target.version}))
+      storage.discard_tick=e.tick;step=12
+    else
+      log('UI_INTEGRATION_PASS');script.finish_test(true);step=100
+    end
+  elseif step==12 and not remote.call('fabric-ui-test','busy') then
+    assert(e.tick>storage.discard_tick and not storage.discard_draft.valid,'Discard must remove the targeted draft over real ticks')
+    assert(template(p,origin_id).version==storage.discard_version,'Discard preserves published version')
+    assert(not p.gui.screen.fabric_ui_playground,'Discard does not reopen the editor')
+    log('CLOSED_EDITOR_TARGETED_DISCARD_PASS')
+    log('COMMAND_INTEGRATION_PASS');log('UI_INTEGRATION_PASS');script.finish_test(true);step=100
   end
 end)

@@ -1,3 +1,12 @@
+Integration build
+
+See ../docs/10-integration-testing.md for the integrated mod and supported
+test launch. The current Builder gate verifies incremental publication,
+preservation of existing runtime entities, inventory and local settings,
+saved queue recovery, authored circuit wiring, and obstructed placements on
+the tested fixtures. Dedicated demo surfaces are the installable preview
+environment. The operating boundaries below document the older prototype.
+
 Prototype boundaries — 2026-11-01
 
 IDENTITY (deliberately absent)

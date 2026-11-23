@@ -2,10 +2,42 @@
 -- bounded floor batch; no coroutine or closure is stored in the save file.
 local R=require('__fabric-ui-playground__/runtime')
 local M={}
-function M.start(player,element,data)
+local function copy(value,seen)
+  local kind=type(value)
+  if kind~='table' then
+    assert(kind=='nil' or kind=='string' or kind=='boolean' or kind=='number','Commands must contain only data')
+    return value
+  end
+  assert(not getmetatable(value),'Commands must contain plain tables')
+  seen=seen or {};assert(not seen[value],'Commands must not contain cycles');seen[value]=true
+  local out={}
+  for k,v in pairs(value) do
+    assert(type(k)=='string' or type(k)=='number','Invalid command key')
+    out[k]=copy(v,seen)
+  end
+  seen[value]=nil;return out
+end
+-- No GUI objects are required to submit or execute a command.
+function M.start_command(player,tags,data)
   if storage.fabric_job then return false end
-  storage.fabric_job={player=player.index,element=element,action=element.tags.action,data=data,tasks={},index=1,started=game.tick,command=true,close_panels={}}
-  if element.type=='button' then storage.fabric_job.caption=element.caption;element.enabled=false;element.caption='Working…  0%' end
+  local payload=copy(tags);assert(type(payload)=='table' and type(payload.action)=='string','Command action required')
+  local arguments=copy(data)
+  storage.fabric_job={player=player.index,payload=payload,action=payload.action,data=arguments,tasks={},index=1,started=game.tick,command=true,close_panels={}}
+  return true
+end
+-- Presentation adapter for existing UI callers. Execution owns a data snapshot.
+function M.start(player,element,data,command)
+  if not M.start_command(player,command or element.tags,data) then return false end
+  local job=storage.fabric_job
+  job.element=element
+  local world=storage.fabric_snapshot
+  job.plan_only_ui=world and world.build_mode=='robots'
+  if element.type=='button' then
+    job.caption=element.caption
+    element.enabled=false
+    element.caption=job.plan_only_ui and 'Applying plan…' or 'Working…  0%'
+  end
+  if job.plan_only_ui then return true end
   if element.type=='button' then
     local parent=element.parent
     if (parent.type=='flow' or parent.type=='frame') and parent.direction=='vertical' then
@@ -23,13 +55,19 @@ function M.start(player,element,data)
   panel.location={x=math.max(0,(player.display_resolution.width-332*player.display_scale)/2),y=math.max(0,player.display_resolution.height-100*player.display_scale)}
   return true
 end
-function M.tick(dispatch,complete)
-  local job=storage.fabric_job;if not job then return end
+function M.tick(dispatch,complete,rejected)
+  local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
   local player=game.get_player(job.player);if not player then return end
+  local screen=player.gui and player.gui.screen
   local ok,err=pcall(function()
     if job.command then
+      -- Upgrade old saves only while the original element is still readable.
+      if not job.payload then
+        assert(job.element and job.element.valid,'Legacy queued command has lost its GUI; cannot recover its arguments')
+        job.payload=copy(job.element.tags)
+      end
       job.command=false;job.executing=true
-      dispatch{player_index=player.index,element=job.element,data=job.data}
+      dispatch{player_index=player.index,command=copy(job.payload),data=copy(job.data)}
       job.executing=nil
       return
     end
@@ -40,26 +78,64 @@ function M.tick(dispatch,complete)
         if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
         complete(player,job)
         if job.element and job.element.valid then job.element.enabled=true;if job.caption then job.element.caption=job.caption end end
-        local panel=player.gui.screen.fabric_loading;if panel then panel.destroy() end
+        local panel=screen and screen.fabric_loading;if panel then panel.destroy() end
         storage.fabric_job=nil
         return
       end
-      R.run_task(player,task);job.index=job.index+1
+      if R.run_task(player,task)==false then break end
+      job.index=job.index+1
       if task.kind~='floor' then break end
     end
     local fraction=(job.index-1)/math.max(1,#job.tasks)
     job.progress=math.max(job.progress or 0,math.min(.99,fraction))
     if job.button_progress and job.button_progress.valid then job.button_progress.value=job.progress end
     local percent=math.floor(job.progress*100)
-    if job.element.valid and job.element.type=='button' then job.element.caption={'',job.caption,'  ',percent,'%'} end
-    local panel=player.gui.screen.fabric_loading
-    if panel then panel.progress.value=job.progress;panel.status.caption='Applying changes · '..percent..'%' end
+    if not job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
+      job.element.caption={'',job.caption,'  ',percent,'%'}
+    end
+    local panel=screen and screen.fabric_loading
+    if panel then
+      panel.progress.value=job.progress
+      panel.status.caption=job.wait_reason or ('Applying changes · '..percent..'%')
+    end
   end)
   if not ok then
+    job.command_failed=job.executing or job.command_failed
     job.error=tostring(err);job.executing=nil;job.in_task=nil;job.prepared=nil
     log('[Fabric job] '..job.error)
-    player.print('[Fabric] Operation stopped: '..job.error..'. Reload to retry the saved step.')
-    local panel=player.gui.screen.fabric_loading;if panel then panel.status.caption='Stopped · reload to retry' end
+    local typed_slot=job.payload and job.payload.ref_id
+    if job.world_transaction or job.slot_transaction or job.action=='placement_finish'
+      or (job.action=='slot_apply' and typed_slot and #job.tasks==0) then
+      local cleaned,rolled_back=pcall(R.reject_unstarted_world_edit,job)
+      if cleaned and rolled_back then
+        local request=job.request_key and storage.fabric_requests[job.request_key]
+        if request then
+          request.error=job.error
+          request.finished=game.tick
+          request.phase='preflight'
+        end
+        storage.fabric_job=nil
+        if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
+        if job.element and job.element.valid then
+          job.element.enabled=true
+          if job.caption then job.element.caption=job.caption end
+        end
+        local panel=screen and screen.fabric_loading
+        if panel then panel.destroy() end
+        local label=job.action=='slot_apply' and 'Slot change' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
+        local reason=job.error:gsub('%. Use /fabric retry when ready%.$','.')
+        player.print('[Fabric] '..label..' rejected: '..reason)
+        if rejected then rejected(player,job) end
+        return
+      elseif not cleaned then
+        log('[Fabric] Could not safely release the rejected world edit: '..tostring(rolled_back))
+      end
+    end
+    player.print('[Fabric] Operation stopped: '..job.error..(job.command_failed and '. Inspect the log, then use /fabric dismiss-failure to release the queue.' or '. Use /fabric retry to retry the saved step.'))
+    local panel=screen and screen.fabric_loading;if panel then panel.status.caption=job.command_failed and 'Stopped · command failed' or 'Stopped · /fabric retry' end
+    if job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
+      job.element.caption=job.command_failed and 'Stopped' or 'Stopped · /fabric retry'
+    end
   end
 end
 return M

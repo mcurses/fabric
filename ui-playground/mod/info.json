@@ -1,7 +1,7 @@
 {
   "name": "fabric-ui-playground",
-  "version": "0.1.0",
-  "title": "Fabric UI Playground",
+  "version": "0.3.11",
+  "title": "Fabric",
   "author": "Fabric",
   "factorio_version": "2.1",
   "dependencies": [
@@ -13,5 +13,5 @@
     "cybersyn",
     "GhostScanner4IgnoreAssigned"
   ],
-  "description": "Functional snapshot-based Fabric prototype with the real city-grid library. Destructive rebuilds; no entity identity tracking."
+  "description": "Template library, world instances and entity continuity for Factorio."
 }

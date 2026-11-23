@@ -3,6 +3,14 @@ local S=require('__fabric-ui-playground__/snapshots')
 local world=require('__fabric-ui-playground__/world')
 local M={}
 function M.init(state) state.workspace=state.workspace or 'world' end
+
+local function view(player, db, position, surface)
+  if db.attached then
+    player.set_controller{type=defines.controllers.remote,position=position,surface=surface}
+  else
+    player.teleport(position,surface)
+  end
+end
 function M.attach(player,state)
   local db=R.ensure(player)
   if not state.snapshot_schema then
@@ -11,7 +19,7 @@ function M.attach(player,state)
       collection={catalog=R.catalog(),categories=db.categories,world_demo={surface=db.collection_surface,areas={},groups={}}}}
     state.workspace='world';state.snapshot_schema=1;state.items={};state.next_id=db.next_ref
     state.parent_template=nil;state.camera_area=nil;state.override_selected=nil;state.editing_id=nil
-    player.teleport(db.cells[1].center,db.world_surface)
+    if not db.attached then player.teleport(db.cells[1] and db.cells[1].center or {0,0},db.world_surface) end
     -- Remove only the prior disposable prototype surfaces, never unrelated saves.
     for _,context in pairs(old or {}) do
       local sf=context.world_demo and context.world_demo.surface
@@ -30,7 +38,10 @@ function M.select_camera(player,state)
   local old_template,old_area=state.parent_template,state.camera_area
   if player.surface==db.collection_surface then state.workspace='collection'
   elseif player.surface==db.world_surface then state.workspace='world'
-  else return false end
+  else
+    if db.attached then state.camera_area=nil;state.parent_template=nil;state.items={} end
+    return false
+  end
   state.parent_template=nil;state.camera_area=nil
   if state.workspace=='collection' then
     local areas={}
@@ -74,8 +85,13 @@ function M.switch(player,state,key)
   state.workspace=key
   if key=='collection' then
     local t=R.template(1);local area=R.ensure_area(player,t)
-    player.teleport(state.contexts.collection.camera or area.center,db.collection_surface)
-  else player.teleport(state.contexts.world.camera or db.cells[1].center,db.world_surface) end
+    view(player,db,state.contexts.collection.camera or area.center,db.collection_surface)
+  else
+    local center=state.contexts.world.camera or (db.cells[1] and db.cells[1].center)
+      or (player.physical_surface==db.world_surface and player.physical_position)
+      or player.force.get_spawn_position(db.world_surface)
+    view(player,db,center,db.world_surface)
+  end
   player.zoom=0.35
   M.select_camera(player,state)
 end
@@ -85,7 +101,7 @@ function M.source_template(player,state,item) return item.template_id and R.temp
 function M.focus_template(player,state,id)
   local db=M.attach(player,state);local t=assert(R.template(id));local area=R.ensure_area(player,t)
   world.clear(state)
-  player.teleport(area.center,db.collection_surface);player.zoom=0.35
+  view(player,db,area.center,db.collection_surface);player.zoom=0.35
   M.select_camera(player,state);return true
 end
 function M.create_template(player,state,name,options)

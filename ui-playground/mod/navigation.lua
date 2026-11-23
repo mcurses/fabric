@@ -1,4 +1,5 @@
 local components=require("__fabric-ui-playground__/components")
+local runtime=require("__fabric-ui-playground__/runtime")
 local M={dialog="fabric_ui_new_template"}
 M.tuning_fields={
   {key="icon_size",label="Icon size",default=20,min=12,max=48},
@@ -27,6 +28,14 @@ function M.apply_tuning(player,state)
   panel.header.title_text.style.top_margin=t.title_y
   panel.header.title_text.style.bottom_margin=-t.title_y
 end
+local function sync_build_mode(player)
+  local panel=player.gui.screen.fabric_ui_controls
+  local toggle=panel and panel.fabric_instant_build
+  local db=runtime.store()
+  if toggle and db and toggle.state~=(db.build_mode=='instant') then
+    toggle.state=db.build_mode=='instant'
+  end
+end
 function M.show(player,state)
   local old=player.gui.left.fabric_ui_controls
   if old then old.destroy() end
@@ -35,9 +44,10 @@ function M.show(player,state)
     if existing then existing.destroy() end
     return
   end
-  if existing and existing.tags.version==7 and existing.tags.complete then
+  if existing and existing.tags.version==8 and existing.tags.complete then
     pcall(function() existing.children[1].children[1].sprite="fabric-ui-brand" end)
     M.apply_tuning(player,state)
+    sync_build_mode(player)
     return
   end
   if existing then existing.destroy() end
@@ -67,10 +77,17 @@ function M.show(player,state)
     button.style.width=206; button.style.height=32
     end
   end
-  panel.tags={complete=true,version=7}
+  local db=runtime.store()
+  if db and db.sandbox and not db.attached then
+    panel.add{type='checkbox',name='fabric_instant_build',caption='Instant build',
+      state=db.build_mode=='instant',tags={action='instant_build'},
+      tooltip='Sandbox only. Build new placements immediately.'}
+  end
+  panel.tags={complete=true,version=8}
   M.apply_tuning(player,state)
 end
 function M.instance_status(player,state)
+  sync_build_mode(player)
   local panel=player.gui.screen.fabric_instance_status
   if state.workspace~='world' and not state.parent_template then if panel then panel.visible=false end;return end
   if not panel then

@@ -68,3 +68,115 @@ The client was reloaded successfully; its unsaved draft remains open.
 - Latest integration rerun passes after slot-configuration validation and anchor
   selection Cancel controls. Live profile restarted; white map icon visually
   verified. The user's current edits and pre-slot backup are retained.
+
+2026-11-13 command queue and headless regression foundation:
+- Simulation players/observers/fixers are an external laboratory, not Fabric
+  modules or dependencies of its deterministic test runner.
+- Original HEAD jobs.lua fails the new destroyed-button regression. The fixed
+  queue copies command data on submission and supports submission without a GUI.
+- Six Lua queue regression groups pass: destroyed GUI, owned payload/busy queue,
+  persistent dispatch failure, invalid data, and both legacy migration outcomes.
+- Headless FUNCTIONAL_SMOKE_PASS and UI_INTEGRATION_PASS, including a destroyed
+  commit button, passed. The broad snapshot suite took about 213 seconds; the
+  initial 180-second harness timeout was retained as failed evidence and the
+  bounded default was raised to 600 seconds.
+- New command-only integration initially failed because a target ID was implicit
+  in the GUI path. Explicit target payload and pre-queue validation fixed this;
+  COMMAND_INTEGRATION_PASS and QUEUED_RELOAD_PASS now pass.
+- After the final failure-state guard, the focused real-engine queue suite passes
+  COMMAND_QUEUE_PASS and FAILED_COMMAND_RELOAD_PASS. Failed command dispatch can
+  no longer turn into successful completion after reload clears an error flag.
+- Negative harness check: --suite queue --ticks 1 produced engine exit code 0,
+  but the runner correctly exited 1 for missing completion/pass markers.
+- Test profiles, hashes, engine version, per-suite logs and results.json retained:
+  /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-pjsxwv3e
+    (broad smoke/UI pass; original command failure)
+  /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-l4z4q5d3
+    (corrected command integration pass)
+  /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-v2w6uwbs
+    (final queue and failed-command reload pass)
+  /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-czca3h__
+    (expected rejection of an incomplete test)
+- These are headless prototype gates, not evidence that the three-system
+  architecture or separate Identity integration is complete. Other UI form/state
+  dependencies, process-restart persistence and multiplayer coverage remain.
+- No desktop interaction, normal-profile writes, or continuous simulation launch.
+
+2026-11-13 explicit Templater commit/discard extraction:
+- template_commands.lua now owns commit/discard target resolution and published
+  version preconditions. Both UI buttons and the command adapter use it.
+- Queued payloads name a template ID and expected published version; execution
+  does not read the selected template or review/editor state. Commit captures the
+  named draft at execution time; discard preserves its published version.
+- The previous candidate fails the new closed-editor scenario: its queued commit
+  becomes an empty operation after selection changes. Baseline artifacts:
+  /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-0bhg4jlt
+- Fixed candidate passes CLOSED_EDITOR_TARGETED_COMMIT_PASS (including reload),
+  CLOSED_EDITOR_TARGETED_DISCARD_PASS, COMMAND_INTEGRATION_PASS,
+  UI_INTEGRATION_PASS and COMMAND_QUEUE_PASS. Both module suites pass.
+- Missing targets, conflicting IDs, stale versions and version changes while
+  queued have regression coverage. Historical ID payloads remain supported.
+- All three final engine runs used headless isolated profiles; their frozen mod
+  hashes match the current workspace. Artifacts:
+  commands: /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-oibeips0
+  integration: /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-68ms9qf7
+  queue: /var/folders/0n/05pp_mq96wx3fc3720ng5qs80000gn/T/fabric-headless-77gez3gi
+- Other form-based commands and patch-review state still need extraction.
+  These changes do not yet integrate Identity or replace the prototype Builder.
+
+2026-11-20 integration gates:
+- Factorio 2.1.24 headlessly opened the packaged 0.2.0 zip in a clean save.
+  Before demo activation, the player, force research, location, and surfaces
+  kept their ordinary startup behavior.
+- The unpacked package passed Lua module tests and the Builder scenario, then
+  the same flow passed a disk checkpoint resumed by a separate headless server.
+  Publication across two instances retains existing runtime units, inventory,
+  overrides, and wires. An obstruction preserves the blocker and its items.
+  Clearing that test obstruction and retrying resumes the same request.
+- The unpacked package passed placement and unlink. The engine verified that
+  movement and rotation preserve unrelated instances, and detachment preserves
+  runtime entities and their contents across another reconciliation.
+- Ten seeded runs of the simulation pilot passed. Replay checks source, engine,
+  and dependency hashes. A deliberately short case failed with a retained trace.
+- These gates use disposable profiles. Package validation and integrated engine
+  tests are separate from native mouse input and live-server multiplayer rollout.
+- The full UI and command scenario passed at tick 499, including placement,
+  slots, adjacent-instance boundaries, reorder, patches, and closed-editor jobs.
+- The packaged mod passed save reload on a disposable copy of a November demo.
+
+2026-11-20 resource Builder and sandbox:
+- Factorio built and deconstructed audited entities through native construction
+  robots. The fixture covered partial stock, a saved waiting job resumed in a
+  second server process, restock, and return of all six deconstructed items.
+- The external campaign completed 100 regular cases and 20 native robot cases.
+  A robot case also replayed successfully from its frozen inputs.
+- Attaching to a gameplay surface preserved the player's character, research,
+  existing terrain, and stocked chest in the headless acceptance gate.
+- The local 0.3.0 visual demo loaded a copy of the earlier template workspace
+  with the Instant build checkbox visible and off.
+
+2026-11-20 slot handoff candidate (0.3.1):
+- Slot Apply queues an explicit instance, reference, and saved draft. Fabric
+  plans the affected scope before changing assignments or issuing native
+  work. Rejected preflight retains the previous assignment and frees the queue.
+- The practice save has the existing template library and a fresh managed
+  surface, a built Bay spine, and a supplied robot network. The exact archived
+  build and starter save passed GUI-based requester Slot 1 Apply. The trace
+  verifies 161 native robot-built entities still present at settlement.
+- A second run of the exact pair exercised GUI creation and publication of a
+  lamp template, material wait, native construction, native deconstruction,
+  and return of the item to storage. It verified unrelated items and entities.
+- The old saved Red Science layout exposed a Cybersyn connection that the slot
+  planner cannot safely reconstruct. Its incompatible slot change is rejected
+  before native work. This is a separate migration case.
+- The final archived pair passed 104 independent seeded demo cases on Fabric
+  Robot Practice, with 417 checked actions. This includes 21 slot picker
+  workflows, 21 placement editing workflows, 21 catalog and dependency
+  workflows, 21 invalid request and queue recovery workflows, and 20 actual
+  queued metadata saves. The native requester and build/deconstruct proofs
+  were separate runs on the same pair. The first campaign's world observer
+  used a legacy surface, so only the corrected run qualifies the starter.
+- Qualified save SHA-256:
+  de3d5958f09aea506103e2e8dd8376fe16ec9f87614ed3baf64d2c5aab8ea1f1
+- Qualified mod archive SHA-256:
+  673ad971c83ec8b89b28f21a0aff3e9317b8143890d5e4134c671198bacc213b

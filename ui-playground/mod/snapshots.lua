@@ -1,6 +1,14 @@
 -- Blueprint snapshots. Entity numbers here are only the blueprint format's local
 -- wire indices, never persistent identity or matching across commits.
 local M={}
+local observe, cooperative_mapping
+function M.bind_observer(observer, mapping_reader)
+  observe = observer
+  cooperative_mapping = mapping_reader
+end
+function M.observe(entity)
+  return observe and observe(entity)
+end
 -- Things completes construction at the next tick. Preserve blueprint tags only
 -- during that same-tick gap, so immediate capture/commit cannot erase settings.
 -- This is a transient placement cache, not persistent entity identity.
@@ -104,7 +112,7 @@ function M.clear(surface,bounds)
 end
 -- Paste exact relative coordinates. Explicit absolute 2-tile snapping prevents
 -- Factorio from recentering narrow station snapshots on their bounding box.
-function M.place(surface,force,snapshot,offset,clip)
+function M.place(surface,force,snapshot,offset,clip,additive,ghost_only)
   local function accepts(p) return not clip or (type(clip)=='function' and clip(p)) or (type(clip)=='table' and M.inside(p,clip)) end
   local data=M.copy(snapshot)
   local entities={}; local allowed={}
@@ -132,13 +140,16 @@ function M.place(surface,force,snapshot,offset,clip)
     local p={x=t.position.x+offset.x,y=t.position.y+offset.y}
     if accepts(p) then tiles[#tiles+1]={name=t.name,position=p} end
   end
-  if #tiles>0 then surface.set_tiles(tiles,false,false,true,false) end
+  if #tiles>0 then
+    assert(not ghost_only,'Robot construction cannot place terrain tiles yet.')
+    surface.set_tiles(tiles,false,false,true,false)
+  end
   data.tiles=nil
   if #entities==0 then return {} end
   data['snap-to-grid']={x=2,y=2};data['absolute-snapping']=true;data['position-relative-to-grid']={x=0,y=0}
   local inv,stack=M.stack(data)
   local params={surface=surface,force=force,position=offset,
-    build_mode=defines.build_mode.superforced,skip_fog_of_war=false,raise_built=true}
+    build_mode=additive and defines.build_mode.normal or defines.build_mode.superforced,skip_fog_of_war=ghost_only or false,raise_built=true}
   local coop='cooperative-blueprinting-v1'
   local function paste()
     if remote.interfaces[coop] and remote.interfaces[coop].build_blueprint then
@@ -150,8 +161,9 @@ function M.place(surface,force,snapshot,offset,clip)
   -- Bounding-box deletion removes valid adjacent rail pieces and signals.
   local region=M.shift_bounds(M.bounds(data),offset)
   local ghosts=paste()
+  if ghost_only then inv.destroy();return ghosts end
   local replaced=false
-  for _,old in ipairs(surface.find_entities_filtered{area=region}) do
+  for _,old in ipairs(additive and {} or surface.find_entities_filtered{area=region}) do
     if old.valid and old.type~='character' and old.type~='entity-ghost' then
       if old.to_be_deconstructed(force) or old.to_be_upgraded() then
         if accepts(old.position) then old.destroy{raise_destroy=true};replaced=true
@@ -175,6 +187,7 @@ function M.place(surface,force,snapshot,offset,clip)
   end
   for _,ghost in ipairs(ghosts) do if ghost.valid then result[#result+1]=ghost end end
   inv.destroy()
+  if additive then return result end
   -- Include identical existing pieces that native blueprint placement reused.
   for _,e in ipairs(entities) do
     local p={x=e.position.x+offset.x,y=e.position.y+offset.y}
@@ -185,6 +198,9 @@ function M.place(surface,force,snapshot,offset,clip)
     end
   end
   return result
+end
+function M.request_ghosts(surface,force,snapshot,offset)
+  return M.place(surface,force,snapshot,offset,nil,true,true)
 end
 function M.find(surface,e,offset)
   local p={x=e.position.x+offset.x,y=e.position.y+offset.y}
@@ -225,7 +241,7 @@ function M.settle(surface,force)
   end
 end
 function M.entity_key(e) return e.name.."@"..e.position.x..","..e.position.y..":"..e.direction end
-function M.capture(surface,force,bounds,center,exclude)
+function M.capture(surface,force,bounds,center,exclude,ignore_tiles)
   local inv=game.create_inventory(1);local stack=inv[1];stack.set_stack{name='blueprint'}
   local params={surface=surface,force=force,area=bounds,
     always_include_tiles=false,include_station_names=true,include_trains=false,include_modules=true}
@@ -233,15 +249,30 @@ function M.capture(surface,force,bounds,center,exclude)
   local coop='cooperative-blueprinting-v1'
   if remote.interfaces[coop] and remote.interfaces[coop].create_blueprint then
     remote.call(coop,'create_blueprint',stack,params)
+    if cooperative_mapping then mapping = cooperative_mapping(stack) or mapping end
   end
   local data=stack.is_blueprint_setup() and M.decode(stack.export_stack()) or M.empty()
-  local kept,allowed={},{}
+  local kept,allowed,observed,sources={},{},{},{}
   for _,e in ipairs(data.entities or {}) do
     local source=mapping[e.entity_number]
-    if source and source.valid and not (source.type=='entity-ghost' and source.tags and source.tags.fabric_preview) and not (exclude and exclude[M.entity_key(source)]) then
+    if source and source.valid and M.inside(source.position,bounds)
+      and not (source.type=='entity-ghost' and source.tags and source.tags.fabric_preview)
+      and not (exclude and exclude[M.entity_key(source)]) then
       if not e.tags then e.tags=M.copy(tags_cache()[tag_key(surface,source)]) end
+      if e.tags and e.tags.fabric_robot_request then
+        e.tags.fabric_robot_request=nil
+        if not next(e.tags) then e.tags=nil end
+      end
+      if e.tags then
+        e.tags.fabric_playground_cut_v1=nil
+        e.tags.fabric_pg_history_v1=nil
+        e.tags.fabric_pg_entity_v1=nil
+        if not next(e.tags) then e.tags=nil end
+      end
       e.position={x=source.position.x-center.x,y=source.position.y-center.y}
       kept[#kept+1]=e;allowed[e.entity_number]=true
+      if observe then observed[e.entity_number]=observe(source) end
+      sources[e.entity_number]=source
     end
   end
   data.entities=kept
@@ -250,13 +281,15 @@ function M.capture(surface,force,bounds,center,exclude)
   data.wires=wires
   data.tiles={}
   -- Only changes from the editor's default concrete floor belong to a snapshot.
-  for _,tile in ipairs(surface.find_tiles_filtered{area=bounds,name={"refined-concrete","out-of-map"},invert=true}) do
-    if tile.name~='refined-concrete' and tile.name~='out-of-map' then
-      data.tiles[#data.tiles+1]={name=tile.name,position={x=tile.position.x-center.x,y=tile.position.y-center.y}}
+  if not ignore_tiles then
+    for _,tile in ipairs(surface.find_tiles_filtered{area=bounds,name={"refined-concrete","out-of-map"},invert=true}) do
+      if tile.name~='refined-concrete' and tile.name~='out-of-map' then
+        data.tiles[#data.tiles+1]={name=tile.name,position={x=tile.position.x-center.x,y=tile.position.y-center.y}}
+      end
     end
   end
   data['snap-to-grid']=nil; data['absolute-snapping']=nil; data['position-relative-to-grid']=nil
   data.label=nil; data.description=nil; data.icons=nil
-  inv.destroy();return data
+  inv.destroy();return data,observe and observed,sources
 end
 return M

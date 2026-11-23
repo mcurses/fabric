@@ -24,7 +24,9 @@ full-screen=false
 show-tips-and-tricks=false
 CONFIG
 fi
-if [[ ! -e "$LAB/mods/fabric-ui-playground" ]]; then ln -s "$SOURCE/mod" "$LAB/mods/fabric-ui-playground"; fi
+if [[ ! -e "$LAB/mods/fabric-ui-playground" ]] && ! compgen -G "$LAB/mods/fabric-ui-playground_*.zip" >/dev/null; then
+  ln -s "$SOURCE/mod" "$LAB/mods/fabric-ui-playground"
+fi
 python3 "$SOURCE/prepare-mods.py" "$LAB"
 
 args=(--config "$LAB/config.ini" --mod-directory "$LAB/mods")

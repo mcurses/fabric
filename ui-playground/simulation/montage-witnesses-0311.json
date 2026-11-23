@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "archive_sha256": "09e1eed27bced9a48ae09bda77ee2a8012982180c4da2334dd2016ac8a830df6",
+  "save_sha256": "6a6e5c7df0a7371d4a3fca4aee6a23f0efe34e5e8d6d930382ad3c5d84bd365f",
+  "plan_sha256": "8d1335da80e244689110779917ca99bf95db2ed54ee3dc0945d45a7c289daea2",
+  "cases": {
+    "GUI-0001": {
+      "fixture_save_sha256": "e54aebbd4505d3c3c11eff83456aa19588e440c1a597147cd79e4aa67890e472",
+      "video_sha256": "08cefe181191255936e4febe2e1b733a045c73afb236f1ebc32ab3c482c5a0f1",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "af57ee7d8c39ff536ca6fa3d68cc1deae51112a956b523ca3f5fccffe6058b9a",
+          "start_seconds": 8.1,
+          "end_seconds": 8.64
+        },
+        {
+          "role": "after",
+          "capture_sha256": "ae9bd65c336aa2312035239e661e5a39bb43f37447025bf4f4ff2e8a4f3ae745",
+          "start_seconds": 9.32,
+          "end_seconds": 9.67
+        }
+      ]
+    },
+    "GUI-0002": {
+      "fixture_save_sha256": "6a6e5c7df0a7371d4a3fca4aee6a23f0efe34e5e8d6d930382ad3c5d84bd365f",
+      "video_sha256": "98173da1ab48c3af512b2a3b5888b4814b4c06a2a6145bc32761769f9298d118",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "e66d3f376d0d0be7e890336d893df1c83eb00bc0db348c8291142a7a143432bc",
+          "start_seconds": 25.81,
+          "end_seconds": 26.23
+        },
+        {
+          "role": "after",
+          "capture_sha256": "0bcb7bc86a9568f3526847cffc44253b1a5eae45eef178b3b1c079e3ad03a86c",
+          "start_seconds": 29.1,
+          "end_seconds": 29.43
+        }
+      ]
+    },
+    "GUI-0003": {
+      "fixture_save_sha256": "6a6e5c7df0a7371d4a3fca4aee6a23f0efe34e5e8d6d930382ad3c5d84bd365f",
+      "video_sha256": "2bc1b64373cb973d7dc2766d9b356c9f899ab5006eac1cb6be42ba853908c6c2",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "a8d68ce8e264cb929215c2b0b94cf9932349234d46264973942b54205df071c8",
+          "start_seconds": 38.8,
+          "end_seconds": 39.08
+        },
+        {
+          "role": "after",
+          "capture_sha256": "f32468cbc48488c1ea6bf4bb05012d70ab81d6deb5947f57e92be8be68e18ef7",
+          "start_seconds": 41.1,
+          "end_seconds": 41.54
+        }
+      ]
+    },
+    "GUI-0695": {
+      "fixture_save_sha256": "c24a0983579a0008fd0ae950fda9a19f64111f86fefc5f7419b7aa7c037c0254",
+      "video_sha256": "beef2ebec9d2c34ad72762c982a7a7ec89a0d7af3f5cad874323c33175870f7e",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "38effe2a98fe18dc9b11922f01a33c01a4960e5eaaf5603decc93ca12c8724cc",
+          "start_seconds": 49.9,
+          "end_seconds": 50.38
+        },
+        {
+          "role": "settled",
+          "capture_sha256": "70f61b5c794a56f40c53f4cfe6d2298b8a1d8865bf1535adf1dd815506203b7e",
+          "start_seconds": 52.2,
+          "end_seconds": 52.62
+        },
+        {
+          "role": "after",
+          "capture_sha256": "8d1c1f1786897f89717fac6ab3a8f3face1c389c73125dc76c68530e193d1abe",
+          "start_seconds": 62.93,
+          "end_seconds": 63.34
+        }
+      ]
+    },
+    "GUI-0727": {
+      "fixture_save_sha256": "494dd58c9733344ce2e16bcdefd9ee1c61de4b220d78723e2b936230cdbdcad5",
+      "video_sha256": "2c17658bfcaf900890ded0d6e42908bf9998baafb674d4fe8e17fae36a76d7fd",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "8747eb821090bf5002e8cfdac9f5c21ceb73c9094543e1605a631e0d3525fd9a",
+          "start_seconds": 37.0,
+          "end_seconds": 37.44
+        },
+        {
+          "role": "settled",
+          "capture_sha256": "e388bbc24b474adef9636b0b3f76b9528923b8b7aa021e9e5edfa639b928f1e2",
+          "start_seconds": 39.08,
+          "end_seconds": 39.46
+        },
+        {
+          "role": "after",
+          "capture_sha256": "5cbc549adeeed0411f62c831192d6e2de46463c5a4134aba2977809f705a3f7a",
+          "start_seconds": 50.04,
+          "end_seconds": 50.42
+        }
+      ]
+    },
+    "GUI-0730": {
+      "fixture_save_sha256": "2fac4064bac691c27b607de06ef751bd7ced39694946b516419e990350b1a275",
+      "video_sha256": "f0e58e2e167afd48903913801099318ec030c0c67f21e0f82ed310cc43f46721",
+      "windows": [
+        {
+          "role": "action",
+          "capture_sha256": "54444d4026d2c295a3e40e14f3e5609a53941e855c04fcec6a209b77dbbcccd9",
+          "start_seconds": 36.62,
+          "end_seconds": 36.95
+        },
+        {
+          "role": "settled",
+          "capture_sha256": "9372301ef72d156d1d5893ffe911e11c3ac719d7e366cabd99d78e953184ffe1",
+          "start_seconds": 40.1,
+          "end_seconds": 40.55
+        },
+        {
+          "role": "after",
+          "capture_sha256": "085e12931db8ae8a932a2edf046269719b7781b162f575bc409fbc8b95e4d52e",
+          "start_seconds": 74.73,
+          "end_seconds": 75.07
+        }
+      ]
+    },
+    "GUI-0956": {
+      "fixture_save_sha256": "aa34262a18239aa08d75120a590277926f89e50c5fd53b1595e2f9c3a1ae658d",
+      "video_sha256": "4f8b31b0188a50e7ceab3f6406043baa1010f7a1ee596c391c86dab9ff3c6e6f",
+      "windows": [
+        {
+          "role": "recovery",
+          "start_seconds": 26.35,
+          "end_seconds": 26.88,
+          "observed_seconds": 26.45,
+          "item_caption": "Train stop",
+          "container_caption": "Storage chest"
+        }
+      ]
+    }
+  }
+}

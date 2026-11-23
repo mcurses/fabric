@@ -1,13 +1,26 @@
 local R=require('__fabric-ui-playground__/runtime')
 local S=require('__fabric-ui-playground__/snapshots')
 local G=require('__fabric-ui-playground__/ghosts')
+local Preview=require('__fabric-ui-playground__/world_preview')
 -- Hover feedback and camera focus for real template references.
 local M={styles={"Border", "Soft fill", "Border + fill", "Group area", "Pulsing soft fill", "Markers"}}
+local function clear_preview_objects(entries)
+  for _,entry in ipairs(entries or {}) do
+    if entry.object.valid then entry.object.destroy() end
+  end
+end
 function M.clear(state)
   for _,entity in pairs(state.preview_ghosts or {}) do
     if entity.valid then entity.destroy() end
   end
   state.preview_ghosts=nil
+  clear_preview_objects(state.slot_preview_objects)
+  clear_preview_objects(state.placement_preview_objects)
+  state.slot_preview_objects=nil
+  state.slot_preview_mode=nil
+  state.placement_preview_objects=nil
+  state.placement_preview_mode=nil
+  state.placement_edit_preview=nil
   -- Remove persistent baseline ghosts from the earlier prototype on reload.
   local demo=state.world_demo
   for _,fixture in pairs(demo and demo.override_examples or {}) do
@@ -24,6 +37,15 @@ function M.clear(state)
   state.highlight_fills=nil
   state.highlight_id=nil
   state.hover_element=nil
+end
+function M.sync_previews(player,state)
+  state.slot_preview_mode=Preview.sync(player,state.slot_preview_objects,state.slot_preview_mode)
+  state.placement_preview_mode=Preview.sync(player,state.placement_preview_objects,state.placement_preview_mode)
+end
+function M.draw_placement_preview(player,state,snapshot,center)
+  state.placement_preview_objects={}
+  state.placement_preview_mode=Preview.mode(player)
+  Preview.draw(player,state.placement_preview_objects,state.placement_preview_mode,snapshot,center)
 end
 local function tint(alpha) return {r=0.2*alpha,g=0.9*alpha,b=alpha,a=alpha} end
 function M.highlight(player,state,id)
@@ -107,6 +129,13 @@ function M.tick(state,tick)
     if object.valid then object.color=tint(alpha) end
   end
 end
+function M.focus_position(player,surface,position)
+  if player.controller_type==defines.controllers.editor or player.controller_type==defines.controllers.god then
+    player.teleport(position,surface)
+  else
+    player.set_controller{type=defines.controllers.remote,position=position,surface=surface}
+  end
+end
 function M.focus(player,state,id)
   local demo=state.world_demo
   local group=demo and demo.groups[id]
@@ -143,12 +172,7 @@ function M.focus(player,state,id)
   end
   if not x1 then player.print("This reference has no remaining buildings to locate."); return false end
   local center={x=(x1+x2)/2,y=(y1+y2)/2}
-  if player.controller_type==defines.controllers.editor or player.controller_type==defines.controllers.god then
-    player.teleport(center,demo.surface)
-  else
-    -- Remote view centers the camera without moving a physical character.
-    player.set_controller{type=defines.controllers.remote,position=center,surface=demo.surface}
-  end
+  M.focus_position(player,demo.surface,center)
   M.highlight(player,state,id)
   return true
 end
