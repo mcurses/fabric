@@ -502,6 +502,25 @@ function M.await(job,passive)
   return true
 end
 
+-- The unit numbers an open plan of this cell has built (or placed as a ghost) and has removed. Until the plan
+-- closes, the cell's baseline does not know them, so they would otherwise be listed as the player's patches.
+function M.plan_units(work,cell)
+  local built,removed={},{}
+  local requests=work and work.scopes[cell] and work.robot_build
+  if not requests then return built,removed end
+  for _,entry in pairs(requests.builds) do
+    if entry.cell==cell then
+      if entry.unit then built[entry.unit]=true end
+      if entry.body and entry.body.valid and entry.body.unit_number then built[entry.body.unit_number]=true end
+    end
+  end
+  for _,body in pairs(work.build_receipts[cell] or {}) do
+    if body.valid and body.unit_number then built[body.unit_number]=true end
+  end
+  for unit,entry in pairs(requests.removals) do if entry.cell==cell then removed[unit]=true end end
+  return built,removed
+end
+
 -- Sandbox only: fulfils every open request at once, in place of waiting for robots and materials, so that
 -- the open plans can finish and the build mode can change. Returns how many requests were fulfilled and how many
 -- could not be (their footprint is occupied, or the request is in conflict).

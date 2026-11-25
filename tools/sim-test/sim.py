@@ -511,6 +511,7 @@ def main():
     GAME_PORT, RCON_PORT = GAME_PORT + options.slot, RCON_PORT + options.slot
     sim, command, arguments = Sim(options.run, options.package, options.mod_source), options.command, options.arguments
     if command == "reset":
+        sim.stop()  # setup wipes the run directory, and with it the record of a server still running
         sim.setup()
         sim.start()
         print(f"running in {sim.dir}")
@@ -532,6 +533,8 @@ def main():
             print("\n".join(["game says: " + s for s in said] + ["log: " + e for e in errors]))
         elif command == "log":
             print(sim.log_text()[-3000:])
+        elif command == "lua":  # for debugging: runs in Fabric's own Lua state; rcon.print(...) is the answer
+            print(sim.rcon("/c __fabric-ui-playground__ " + arguments[0]))
         elif command == "things":
             state = sim.call("state")
             center = state["instances"][0]["center"]

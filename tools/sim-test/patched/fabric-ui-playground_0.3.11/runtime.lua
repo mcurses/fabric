@@ -478,6 +478,17 @@ function M.scan_patches(cells)
       ReferenceClaims.exclude_unlinked(current,observed,sources,cell.unlinked_units)
       adopt_legacy_world_baseline(cell,current,observed,sources)
       local changes=D.compare(cell.baseline,current,cell.observed,observed)
+      -- What an open robot plan has built or removed so far is the plan's progress, not a patch by the player.
+      local built,removed=RobotBuilder.plan_units(RobotBuilder.work(),cell.id)
+      if next(built) or next(removed) then
+        local own={}
+        for _,c in ipairs(changes) do
+          local planned=(c.kind=='Added' and c.after_observation and built[c.after_observation.unit])
+            or (c.kind=='Deleted' and c.before_observation and removed[c.before_observation.unit])
+          if not planned then own[#own+1]=c end
+        end
+        changes=own
+      end
       local old={};local footprints={}
       for _,ref in ipairs(cell.items) do if not ref.neighbor then footprints[ref.id]=S.bounds(M.reference_snapshot(cell,ref)) end end
       for _,ref in ipairs(cell.items) do
