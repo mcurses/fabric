@@ -1,0 +1,45 @@
+# sim-test: a simulated player for a Fabric test package, without a game window
+
+`sim.py` runs a throwaway copy of a Fabric test package on a local headless Factorio server and operates Fabric's
+GUI the way a player would: it reads what is on screen and clicks, ticks, picks, types, hovers and drags. Clicks go
+through Fabric's own hidden test interface, so the mod's real event handlers run. Nothing opens on screen.
+
+    ./sim.py reset            # fresh copy under ~/fabric-sim/main, server started
+    ./sim.py view             # the player's screen as text; every control has a number
+    ./sim.py click 47332      # then: check, select, text, hover, drag, mine, wait, state, log
+    ./sim.py stop
+    ./sim.py --run fz fuzz --seed 2 --episodes 8 --steps 60
+
+## Random gestures (`fuzz`)
+
+Every episode starts from a fresh copy and makes random valid gestures on whatever Fabric shows, with now and then
+an entity removed by hand. After every gesture these are checked:
+
+| Check | Meaning |
+|---|---|
+| work queue jammed | Fabric holds a failed step and takes no further work |
+| control answers with an error | an enabled control led to an error in the log |
+| control does nothing | an enabled control changed nothing visible and said nothing |
+| work never finishes | the queue is still busy 2400 ticks later, not waiting for robots |
+| game crashed | the server process died |
+| untouched save lists patches | patches exist before any gesture |
+| Instant build cannot be switched on | checked at the end of an episode |
+
+Findings go to `~/fabric-sim/<run>-fuzz-<seed>/findings.md` with the gestures that led there, and every gesture to
+`trace.jsonl`. A control that ended an episode is avoided in later episodes so they get further.
+
+## How the copy differs from the package
+
+1. `driver/` is added as the mod `fabric-ui-test-driver`. Its name switches on Fabric's test profile (every player
+   takes part, some automatic saves are skipped).
+2. In Fabric's `control.lua`, `game.connected_players` becomes `game.players`: the save's player is never online on
+   a headless server, and the per-tick work would skip them.
+3. `player.print(...)` also writes to the log, so the tool can read what the player was told.
+4. At start the player is put into the god controller. The engine crashes when a mod moves a logged-out player who
+   still owns a character into the editor.
+
+## Limits
+
+- No pixels: overlapping windows, colours and map rendering are invisible to it. Window positions are reported.
+- Map gestures are limited to removing an entity; no free placing, no blueprint cursor.
+- One player. The server listens on 127.0.0.1 only (game 34430, RCON 27430).

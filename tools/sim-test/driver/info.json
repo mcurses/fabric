@@ -1,0 +1,9 @@
+{
+  "name": "fabric-ui-test-driver",
+  "version": "0.0.1",
+  "title": "Fabric sim test driver",
+  "author": "fabric sim-test",
+  "factorio_version": "2.1",
+  "dependencies": ["base >= 2.1.24"],
+  "description": "Lets a headless server show and operate Fabric's GUI for an offline player. Its name switches on Fabric's own test interface."
+}
