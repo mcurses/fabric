@@ -819,7 +819,8 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
       confirmed_count = confirmed_count + 1
     end
     if matches_baseline then
-      if settings_applied and settings_applied[id] then
+      -- The cell's record of applied settings is shared by every open plan of the cell; only this plan's count here.
+      if settings_applied and settings_applied[id] and plan.settings[id] then
         assert(D.signature(entity) == D.signature(plan.settings[id]), 'Fabric could not confirm settings for ' .. id)
       end
       owned[id] = real

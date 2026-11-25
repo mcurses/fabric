@@ -2047,7 +2047,7 @@ local function robot_tick()
   local active=foreground and foreground.robot_active_scopes or {}
   for id,scope in pairs(work.scopes) do
     if not active[id] and not scope.error and RobotBuilder.snapshot_ready(work,id) then
-      local finalized,message=pcall(function()
+      local finalized,message=xpcall(function()
         if id==0 then
           db.world_outer_receipts=db.world_outer_receipts or {}
           for _,entry in pairs(requests and requests.removals or {}) do
@@ -2057,7 +2057,7 @@ local function robot_tick()
         else
           for _,task in ipairs(scope.tasks) do M.run_task(context,task,scope) end
         end
-      end)
+      end,debug.traceback)
       if finalized then
         RobotBuilder.retire_scope(work,id)
         work.scopes[id]=nil
@@ -2080,6 +2080,15 @@ function M.set_build_mode(mode)
   local db=M.store()
   db.build_mode=mode;db.instant_requested=nil;db.instant_waited=nil
   for _,peer in pairs(game.players) do
+    local settings=peer.gui.screen.fabric_settings
+    if settings then -- an open settings window offers "Apply and rebuild World" by build mode
+      for _,child in ipairs(settings.children) do
+        if child.type=='button' and child.tags.action=='settings_apply' then
+          child.enabled=mode~='robots'
+          child.tooltip=mode=='robots' and 'Rebuilding the World replaces cell contents at once, so it needs Instant build. Robot mode reconciles through the Fabric queue.' or ''
+        end
+      end
+    end
     local sidebar=peer.gui.screen.fabric_ui_controls
     if sidebar and sidebar.fabric_instant_build then sidebar.fabric_instant_build.state=mode=='instant' end
   end
