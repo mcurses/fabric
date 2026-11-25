@@ -2004,9 +2004,25 @@ function M.robot_progress(limit,cell,offset)
   return result
 end
 
+local function instant_when_ready(work)
+  local db=M.store()
+  if not db.instant_requested or storage.fabric_job then return end
+  local player=game.get_player(db.instant_requested)
+  if not work or not next(work.scopes) then
+    M.set_build_mode('instant')
+    if player then player.print('[Fabric] The open robot plans are finished. Instant build is on.') end
+    return
+  end
+  db.instant_waited=(db.instant_waited or 0)+1
+  if db.instant_waited>=20 then -- five seconds of checks without the plans closing
+    db.instant_requested=nil;db.instant_waited=nil
+    if player then player.print('[Fabric] Instant build stays off: '..(work.robot_conflict and tostring(work.robot_conflict):gsub('[%w_%-/]+%.lua:%d+: ','') or 'some robot plans could not be finished at once (a footprint is occupied).')) end
+  end
+end
 local function robot_tick()
   RobotBuilder.tick()
   local work=RobotBuilder.work()
+  if game.tick%15==0 then instant_when_ready(work) end
   if not work or game.tick%15~=0 then return end
   local requests=work.robot_build
   local db=M.store()
@@ -2048,6 +2064,22 @@ function M.register_robot_events(events) RobotBuilder.register(events,robot_tick
 function M.has_robot_work()
   local work=RobotBuilder.work()
   return work~=nil and next(work.scopes)~=nil
+end
+function M.set_build_mode(mode)
+  local db=M.store()
+  db.build_mode=mode;db.instant_requested=nil;db.instant_waited=nil
+  for _,peer in pairs(game.players) do
+    local sidebar=peer.gui.screen.fabric_ui_controls
+    if sidebar and sidebar.fabric_instant_build then sidebar.fabric_instant_build.state=mode=='instant' end
+  end
+end
+-- Instant build was asked for while robot plans were open: fulfil them at once; robot_tick switches the mode as
+-- soon as the plans have been finalized.
+function M.finish_robot_work_instantly(player)
+  local work=RobotBuilder.work()
+  local done,left=RobotBuilder.complete_instantly(work)
+  local db=M.store();db.instant_requested=player.index;db.instant_waited=nil
+  return done,left
 end
 function M.retry_background_construction(cell)
   local work=RobotBuilder.work()

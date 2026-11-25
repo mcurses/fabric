@@ -19,6 +19,10 @@ function M.show(player)
   note.style.single_line=false;note.style.maximal_width=388
   local button=panel.add{type='button',caption='Apply and rebuild World',tags={action='settings_apply'}}
   button.style.width=388;button.style.height=36
+  if size.build_mode=='robots' then
+    button.enabled=false
+    button.tooltip='Rebuilding the World replaces cell contents at once, so it needs Instant build. Robot mode reconciles through the Fabric queue.'
+  end
   panel.auto_center=true
 end
 function M.apply(player)

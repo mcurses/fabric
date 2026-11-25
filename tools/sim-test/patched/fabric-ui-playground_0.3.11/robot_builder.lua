@@ -502,6 +502,36 @@ function M.await(job,passive)
   return true
 end
 
+-- Sandbox only: fulfils every open request at once, in place of waiting for robots and materials, so that
+-- the open plans can finish and the build mode can change. Returns how many requests were fulfilled and how many
+-- could not be (their footprint is occupied, or the request is in conflict).
+function M.complete_instantly(work)
+  local requests=work.robot_build
+  local done,left=0,0
+  if not requests then return done,left end
+  for _,entry in pairs(requests.builds) do
+    if not (entry.body and not entry.ghost.valid) then
+      if not entry.obsolete and not entry.conflict and not entry.ghost then order_build(requests,entry) end
+      local body
+      if not entry.obsolete and not entry.conflict and entry.ghost and entry.ghost.valid then
+        local _,revived=entry.ghost.revive{raise_revive=true}
+        body=revived
+      end
+      if body and body.valid then entry.body=body;done=done+1 else left=left+1 end
+    end
+  end
+  for _,entry in pairs(requests.removals) do
+    if not (entry.mined_tick and not entry.entity.valid) then
+      if entry.mark_owned~=false and entry.entity.valid then
+        entry.mined_tick=game.tick
+        entry.entity.destroy{raise_destroy=true}
+        done=done+1
+      else left=left+1 end
+    end
+  end
+  return done,left
+end
+
 function M.retry(job,cell)
   local requests=job.robot_build
   if not requests then return 0 end

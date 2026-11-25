@@ -28,6 +28,7 @@ local slot_commands=require('__fabric-ui-playground__/slot_commands')
 Slots.bind_preview(world.clear)
 Slots.bind_picker(placement)
 local handle_click
+local job_button
 local test_profile = script.active_mods['fabric-ui-test-driver'] ~= nil
 local attach_test = test_profile and script.test_arg=='robot-attach'
 local demo_test = test_profile and script.test_arg and script.test_arg:match('^demo%-')
@@ -55,7 +56,7 @@ end
 local function sync(p,s) W.select_camera(p,s) end
 local function safe(p,fn)
   local ok,err=pcall(fn)
-  if not ok then if storage.fabric_job and storage.fabric_job.executing then error(err) end;log(err);p.print('[Fabric] '..tostring(err)) end
+  if not ok then if storage.fabric_job and storage.fabric_job.executing then error(err) end;log(err);p.print('[Fabric] '..jobs.plain(err)) end
 end
 local function refresh(p,s)
   if storage.fabric_job and not storage.fabric_job.finishing then return end
@@ -210,6 +211,7 @@ events.on_event('fabric-ui-open',function(e)
 end)
 events.on_event('fabric-ui-screenshot',function(e) local p=game.get_player(e.player_index);game.take_screenshot{player=p,show_gui=true,path='fabric-ui/'..game.tick..'.png'} end)
 handle_click=function(e)
+  if job_button and job_button(e) then return end
   if e.command then
     local player=assert(game.get_player(e.player_index),'Unknown player')
     assert(participates(player),'Your force does not own this Fabric workspace.')
@@ -258,6 +260,8 @@ handle_click=function(e)
       placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
     if not job and (t.action=='slot_add' or t.action=='slot_eligible') then local count=#(s.parent_template.slot_definitions or {})+(t.action=='slot_add' and 1 or 0);local eligible=t.action=='slot_eligible' and e.data.value or false;local ok,reason=Slots.can_configure(s.parent_template,count,eligible);if not ok then p.print(reason);refresh(p,s);return end end
     if t.action=='metadata_save' and not job then local ok,reason=metadata.validate(p);if not ok then p.print(reason);return end end
+    if not job and (t.action=='change_reset' or t.action=='patch_accept' or t.action=='patch_commit' or t.action=='patch_discard')
+      and review.blocked_in_robot_mode(s,t.id) then p.print('[Fabric] '..review.robot_mode_reason);return end
     if expensive[t.action] and not job then
       if t.action=='edit_checkout' then
         local version_picker=e.element.parent.version_picker
@@ -497,15 +501,14 @@ events.on_event(defines.events.on_gui_checked_state_changed,function(e)
     end
     local mode=e.element.state and 'instant' or 'robots'
     if mode=='instant' and R.has_robot_work() then
+      -- Robots short of materials would never finish these plans, and Instant build exists for exactly that case.
       e.element.state=false
-      player.print('Instant build is available after the active robot plans finish. You can keep editing in robot mode.')
+      local done=R.finish_robot_work_instantly(player)
+      player.print('[Fabric] Finishing the open robot plans at once ('..done..' steps). Instant build switches on when they are closed.')
       return
     end
-    db.build_mode=mode
-    for _,peer in pairs(game.connected_players) do
-      local sidebar=peer.gui.screen.fabric_ui_controls
-      if sidebar and sidebar.fabric_instant_build then sidebar.fabric_instant_build.state=mode=='instant' end
-    end
+    R.set_build_mode(mode)
+    storage.fabric_refresh_requested=true
   end
 end)
 events.on_event(defines.events.on_gui_opened,function(e)
@@ -622,6 +625,38 @@ local function retry_active_job()
   end
 end
 
+local function dismiss_failure()
+  local job=storage.fabric_job
+  if not commands_api.dismiss_failed_command() then return false end
+  local owner=game.get_player(job.player)
+  local panel=owner and owner.gui.screen.fabric_loading
+  if panel then panel.destroy() end
+  if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
+  if job.element and job.element.valid then
+    job.element.enabled=true
+    if job.caption then job.element.caption=job.caption end
+  end
+  storage.fabric_refresh_requested=true
+  return true
+end
+-- The two buttons on the panel of stopped work do what /fabric dismiss-failure and /fabric retry do.
+job_button=function(e)
+  local element=e.element
+  local action=not e.command and element and element.valid and element.tags.action
+  if action~='job_dismiss' and action~='job_retry' then return false end
+  local player=game.get_player(e.player_index)
+  if not (player and player.admin) then if player then player.print('[Fabric] Only an admin can release stopped Fabric work.') end;return true end
+  safe(player,function()
+    if action=='job_dismiss' then dismiss_failure()
+    else
+      retry_active_job()
+      local panel=player.gui.screen.fabric_loading
+      if panel and panel.job_buttons then panel.job_buttons.destroy();panel.status.caption='Retrying…' end
+    end
+  end)
+  return true
+end
+
 local function fabric_command(event)
   local player = event.player_index and game.get_player(event.player_index)
   if not player then return end
@@ -660,17 +695,7 @@ local function fabric_command(event)
       elseif event.parameter == 'retry' and player.admin then
         retry_active_job()
       elseif event.parameter == 'dismiss-failure' and player.admin then
-        local job=storage.fabric_job
-        if commands_api.dismiss_failed_command() then
-          local owner=game.get_player(job.player)
-          local panel=owner and owner.gui.screen.fabric_loading
-          if panel then panel.destroy() end
-          if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
-          if job.element and job.element.valid then
-            job.element.enabled=true
-            if job.caption then job.element.caption=job.caption end
-          end
-        end
+        dismiss_failure()
       elseif event.parameter == 'save' and player.admin then game.auto_save('fabric-responsive-backup')
       else
         local workspace=state(player)

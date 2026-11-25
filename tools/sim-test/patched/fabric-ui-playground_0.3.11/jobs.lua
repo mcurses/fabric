@@ -55,6 +55,10 @@ function M.start(player,element,data,command)
   panel.location={x=math.max(0,(player.display_resolution.width-332*player.display_scale)/2),y=math.max(0,player.display_resolution.height-100*player.display_scale)}
   return true
 end
+-- An error as a sentence for the player: without the file and line prefixes Lua puts in front.
+function M.plain(err)
+  return (tostring(err):gsub('[%w_%-/]+%.lua:%d+: ',''))
+end
 function M.tick(dispatch,complete,rejected)
   local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
   local player=game.get_player(job.player);if not player then return end
@@ -123,16 +127,25 @@ function M.tick(dispatch,complete,rejected)
         local panel=screen and screen.fabric_loading
         if panel then panel.destroy() end
         local label=job.action=='slot_apply' and 'Slot change' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
-        local reason=job.error:gsub('%. Use /fabric retry when ready%.$','.')
-        player.print('[Fabric] '..label..' rejected: '..reason)
+        local reason=M.plain(job.error):gsub('%. Use /fabric retry when ready%.$','.')
+        player.print('[Fabric] '..label..' rejected: '..reason..' Nothing was changed.')
         if rejected then rejected(player,job) end
         return
       elseif not cleaned then
         log('[Fabric] Could not safely release the rejected world edit: '..tostring(rolled_back))
       end
     end
-    player.print('[Fabric] Operation stopped: '..job.error..(job.command_failed and '. Inspect the log, then use /fabric dismiss-failure to release the queue.' or '. Use /fabric retry to retry the saved step.'))
-    local panel=screen and screen.fabric_loading;if panel then panel.status.caption=job.command_failed and 'Stopped · command failed' or 'Stopped · /fabric retry' end
+    player.print('[Fabric] Operation stopped: '..M.plain(job.error)..(job.command_failed and ' Press Dismiss on the Fabric progress panel (or use /fabric dismiss-failure) to release the queue.' or ' Press Retry on the Fabric progress panel (or use /fabric retry) to retry the saved step.'))
+    local panel=screen and screen.fabric_loading
+    if panel then
+      panel.status.caption=job.command_failed and 'Stopped · command failed' or 'Stopped · waiting for retry'
+      panel.status.tooltip=M.plain(job.error)
+      if not panel.job_buttons then
+        local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal'}
+        if job.command_failed then buttons.add{type='button',caption='Dismiss',tags={action='job_dismiss'},tooltip='Drop the failed step and release the Fabric queue.'}
+        else buttons.add{type='button',caption='Retry',tags={action='job_retry'},tooltip='Retry the saved step.'} end
+      end
+    end
     if job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
       job.element.caption=job.command_failed and 'Stopped' or 'Stopped · /fabric retry'
     end

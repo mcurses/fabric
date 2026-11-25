@@ -345,6 +345,11 @@ function M.finish(player,state,position)
   end
   local allowed,reason=M.check_transform(draft.template.id,draft.build)
   if not allowed then player.print(reason);M.close(player,state);return false end
+  if state.workspace=='collection' and state.parent_template and runtime.depends(draft.template.id,state.parent_template.id) then
+    player.print('[Fabric] '..draft.template.name..' already contains '..state.parent_template.name..', so it cannot be referenced inside it.')
+    M.close(player,state)
+    return false
+  end
   local db=runtime.store()
   if db and db.attached and state.workspace=='world'
       and (not state.camera_area or not snapshots.inside(position,state.camera_area.bounds)) then

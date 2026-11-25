@@ -3,6 +3,7 @@ local components=require("__fabric-ui-playground__/components")
 local R=require("__fabric-ui-playground__/runtime")
 local world=require("__fabric-ui-playground__/world")
 local M={panel_name="fabric_ui_overrides"}
+M.robot_mode_reason='Robot mode does not rewrite the map directly. Switch on Instant build, or change the template and publish it.'
 M.tuning_fields={
   {key="row_offset",label="Whole row ↑ / ↓",default=-10,min=-12,max=12},
   {key="icon_offset",label="Icons ↑ / ↓",default=6,min=-12,max=12},
@@ -69,6 +70,7 @@ end
 function M.show(player,state,id)
   local source,editing=source_for(state,id);if not source then return end
   if editing then M.changes(source,true) elseif state.workspace=='world' then R.scan_patches({state.camera_area});source=source_for(state,id);if not source then return end end
+  local robots=not editing and state.workspace=='world' and R.store().build_mode=='robots'
   state.override_selected=id
   state.review_changes=editing and M.changes(source) or source.patches or {}
   local panel=player.gui.screen[M.panel_name]
@@ -104,13 +106,14 @@ function M.show(player,state,id)
     local e=c.after or c.before
     if e then row.add{type='label',caption='('..e.position.x..', '..e.position.y..')'}.style.font_color={.7,.7,.7} end
     local gap=row.add{type='empty-widget'};gap.style.horizontally_stretchable=true
-    if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not next(source.slot_assignments or {}),tooltip='Stitch this change into the source template'} end
-    row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},tooltip='Discard this change'}
+    if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not robots and not next(source.slot_assignments or {}),tooltip=robots and M.robot_mode_reason or 'Stitch this change into the source template'} end
+    row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},enabled=not robots,tooltip=robots and M.robot_mode_reason or 'Discard this change'}
     local function hover(el) el.raise_hover_events=true;for _,child in ipairs(el.children) do hover(child) end end;hover(row)
   end
   local actions=components.action_stack(panel,id,{{caption='Stitch into Template',icon='stitch',action=editing and 'edit_commit' or 'patch_commit'},
     {caption='Discard Changes',icon='reset',action=editing and 'edit_discard' or 'patch_discard'}},#state.review_changes>0 and not source.neighbor)
-  if not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
+  if robots then for _,button in ipairs(actions.children) do button.enabled=false;button.tooltip=M.robot_mode_reason end end
+  if not robots and not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
   if editing then
     local versions=R.version_numbers(source)
     if #versions>1 then
@@ -131,6 +134,11 @@ function M.show(player,state,id)
   end
   panel.bring_to_front()
   M.preview(player,state,id)
+end
+-- True when the action would rewrite the map directly, which robot mode never does.
+function M.blocked_in_robot_mode(state,id)
+  local source,editing=source_for(state,id)
+  return source~=nil and not editing and state.workspace=='world' and R.store().build_mode=='robots'
 end
 function M.edit(player,state,id,change,action)
   local source,editing=source_for(state,id);if not source then return end
