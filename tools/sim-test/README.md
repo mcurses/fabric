@@ -10,6 +10,14 @@ through Fabric's own hidden test interface, so the mod's real event handlers run
     ./sim.py stop
     ./sim.py --run fz fuzz --seed 2 --episodes 8 --steps 60
 
+Options before the command:
+
+- `--run NAME`: the run directory `~/fabric-sim/NAME` (default `main`).
+- `--slot N`: port offset, so several runs can be up at the same time (each run needs its own slot).
+- `--mod-source DIR`: use a changed copy of Fabric's source in place of the mod packed in the test package.
+  `patched/fabric-ui-playground_0.3.11/` is such a copy: 0.3.11 plus fixes; `git log -- tools/sim-test/patched` lists them, and the first commit there is the unchanged source.
+- `lua CODE` (a command, for debugging): runs CODE in Fabric's own Lua state; `rcon.print(...)` is the answer.
+
 ## Random gestures (`fuzz`)
 
 Every episode starts from a fresh copy and makes random valid gestures on whatever Fabric shows, with now and then
@@ -42,4 +50,4 @@ Findings go to `~/fabric-sim/<run>-fuzz-<seed>/findings.md` with the gestures th
 
 - No pixels: overlapping windows, colours and map rendering are invisible to it. Window positions are reported.
 - Map gestures are limited to removing an entity; no free placing, no blueprint cursor.
-- One player. The server listens on 127.0.0.1 only (game 34430, RCON 27430).
+- One player. The server listens on 127.0.0.1 only (game 34430, RCON 27430, plus the slot number).

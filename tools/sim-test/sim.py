@@ -13,7 +13,8 @@ player could make (click, tick a box, pick from a list, type, hover, drag a wind
   sim.py wait TICKS | state | log | stop
   sim.py fuzz --seed S --episodes E --steps K     random gestures, with the checks in README.md
 
-Options before the command: --run NAME (default main), --package ZIP, --slot N (port offset for parallel runs).
+Options before the command: --run NAME (default main), --package ZIP, --slot N (port offset for parallel runs),
+--mod-source DIR (test a changed copy of Fabric's source in place of the packaged mod).
 """
 import argparse
 import json
@@ -476,6 +477,8 @@ def fuzz(sim, seed, episodes, steps):
             if box and state.get("build_mode") == "robots":
                 outcome = gesture(sim, "check", box[0]["i"])
                 if outcome["done"] and outcome["state"].get("build_mode") == "robots":
+                    sim.wait(120)  # open robot plans are finished first; the mode follows a moment later
+                if outcome["done"] and sim.call("state").get("build_mode") == "robots":
                     said = "; ".join(outcome["said"]) or "no message"
                     found("Instant build cannot be switched on", said,
                           f"at the end of the episode ticking Instant build was refused: {said}", path, episode)

@@ -57,7 +57,9 @@ function M.start(player,element,data,command)
 end
 -- An error as a sentence for the player: without the file and line prefixes Lua puts in front.
 function M.plain(err)
-  return (tostring(err):gsub('[%w_%-/]+%.lua:%d+: ',''))
+  local text=tostring(err):gsub('[%w_%-/]+%.lua:%d+: ','')
+  if not text:find('[%.!%?]$') then text=text..'.' end
+  return text
 end
 function M.tick(dispatch,complete,rejected)
   local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
