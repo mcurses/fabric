@@ -84,7 +84,7 @@ function M.create_category(player,state)
   local editor=player.gui.screen[M.name]
   if not panel or not editor then return false end
   local name=panel.category_name.text:match("^%s*(.-)%s*$")
-  if name=="" then return false end
+  if name=="" then player.print("[Fabric] Type a name for the new category first.");panel.category_name.focus();return false end
   local categories=workspaces.categories(state)
   local index
   for i,category in ipairs(categories) do if category:lower()==name:lower() then index=i end end
@@ -98,7 +98,7 @@ function M.save(player,state)
   local panel=player.gui.screen[M.name]
   if not panel then return false end
   local name=panel.template_name.text:match("^%s*(.-)%s*$")
-  if name=="" then panel.template_name.focus(); return false end
+  if name=="" then player.print("[Fabric] Type a name first.");panel.template_name.focus(); return false end
   if panel.tags.instance then
     local demo=state.contexts.world.world_demo
     for _,area in ipairs(runtime.store().cells) do
