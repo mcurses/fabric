@@ -137,6 +137,13 @@ function M.tick(dispatch,complete,rejected)
     end
     player.print('[Fabric] Operation stopped: '..M.plain(job.error)..(job.command_failed and ' Press Dismiss on the Fabric progress panel (or use /fabric dismiss-failure) to release the queue.' or ' Press Retry on the Fabric progress panel (or use /fabric retry) to retry the saved step.'))
     local panel=screen and screen.fabric_loading
+    if screen and not panel then
+      -- Robot mode shows no progress panel; stopped work still needs a visible place and a way out.
+      panel=screen.add{type='frame',name='fabric_loading',direction='vertical'}
+      panel.add{type='label',name='status'}
+      panel.add{type='progressbar',name='progress',value=job.progress or 0}.style.width=300
+      panel.location={x=math.max(0,(player.display_resolution.width-332*player.display_scale)/2),y=math.max(0,player.display_resolution.height-140*player.display_scale)}
+    end
     if panel then
       panel.status.caption=job.command_failed and 'Stopped · command failed' or 'Stopped · waiting for retry'
       panel.status.tooltip=M.plain(job.error)

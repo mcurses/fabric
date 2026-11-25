@@ -122,6 +122,11 @@ script.on_configuration_changed(function()
 end)
 events.on_event(defines.events.on_tick,function(e)
   if attach_test or (test_profile and script.test_arg=='unit') then return end
+  if not storage.fabric_patches_rescanned and storage.players then
+    -- Patch counts stored by an older version include robot plan progress; count them again once.
+    storage.fabric_patches_rescanned=true
+    for _,s in pairs(storage.players) do s.world_dirty=true end
+  end
   if storage.fabric_refresh_requested then
     storage.fabric_refresh_requested=nil
     if R.store() and not R.store().attached and R.retire_world_rows() then
@@ -645,7 +650,10 @@ job_button=function(e)
   local action=not e.command and element and element.valid and element.tags.action
   if action~='job_dismiss' and action~='job_retry' then return false end
   local player=game.get_player(e.player_index)
-  if not (player and player.admin) then if player then player.print('[Fabric] Only an admin can release stopped Fabric work.') end;return true end
+  local job=storage.fabric_job
+  if not player then return true end
+  -- An admin, or the player whose own step stopped, may release it.
+  if not (player.admin or (job and job.player==player.index)) then player.print('[Fabric] Only an admin or the player who started this step can release it.');return true end
   safe(player,function()
     if action=='job_dismiss' then dismiss_failure()
     else
