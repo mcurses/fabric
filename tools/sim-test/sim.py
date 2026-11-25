@@ -46,7 +46,8 @@ class Crashed(Exception):
 
 
 class Sim:
-    def __init__(self, run, package):
+    def __init__(self, run, package, mod_source=None):
+        self.mod_source = mod_source
         self.dir = HOME / run
         self.package = Path(package)
         self.nonce = int(time.time() * 1000) % 10**9
@@ -84,8 +85,12 @@ class Sim:
         """The two changes the copy of Fabric needs to be operable without a connected player. Nothing else differs."""
         (packed,) = (self.dir / "mods").glob(f"{FABRIC}_*.zip")
         work = self.dir / "_fabric"
-        with zipfile.ZipFile(packed) as archive:
-            archive.extractall(work)
+        if self.mod_source:  # test a changed copy of the mod's source in place of the packaged one
+            source_dir = Path(self.mod_source).resolve()
+            shutil.copytree(source_dir, work / packed.stem)
+        else:
+            with zipfile.ZipFile(packed) as archive:
+                archive.extractall(work)
         (root,) = [p for p in work.iterdir()]
         said = 0
         for source in root.rglob("*.lua"):
@@ -267,7 +272,7 @@ def lua(value):
 
 def label(e):
     words = e.get("caption") or e.get("tooltip") or e.get("sprite") or e.get("name") or ""
-    words = re.sub(r"\[[a-z-]+=[^\]]*\]\s*", "", words).strip()
+    words = re.sub(r"\[/?[a-z-]+(=[^\]]*)?\]\s*", "", words).strip()
     out = f'{e.get("row") or e["type"]} "{words}"'
     if e.get("action"):
         out += f' [{e["action"]}]'
@@ -494,6 +499,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", default="main")
     parser.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    parser.add_argument("--mod-source", help="folder with a changed copy of Fabric's source to test")
     parser.add_argument("--slot", type=int, default=0, help="port offset, so several runs can be up at once")
     parser.add_argument("command")
     parser.add_argument("arguments", nargs="*")
@@ -503,7 +509,7 @@ def main():
     options = parser.parse_args()
     global GAME_PORT, RCON_PORT
     GAME_PORT, RCON_PORT = GAME_PORT + options.slot, RCON_PORT + options.slot
-    sim, command, arguments = Sim(options.run, options.package), options.command, options.arguments
+    sim, command, arguments = Sim(options.run, options.package, options.mod_source), options.command, options.arguments
     if command == "reset":
         sim.setup()
         sim.start()
