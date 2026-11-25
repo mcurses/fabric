@@ -527,7 +527,18 @@ end
 function M.complete_instantly(work)
   local requests=work.robot_build
   local done,left=0,0
+  work.instant_blocked=nil
   if not requests then return done,left end
+  -- Removals first: a new part often stands where an old one still is.
+  for _,entry in pairs(requests.removals) do
+    if not (entry.mined_tick and not entry.entity.valid) then
+      if entry.mark_owned~=false and entry.entity.valid then
+        entry.mined_tick=game.tick
+        entry.entity.destroy{raise_destroy=true}
+        done=done+1
+      else left=left+1 end
+    end
+  end
   for _,entry in pairs(requests.builds) do
     if not (entry.body and not entry.ghost.valid) then
       if not entry.obsolete and not entry.conflict and not entry.ghost then order_build(requests,entry) end
@@ -536,16 +547,15 @@ function M.complete_instantly(work)
         local _,revived=entry.ghost.revive{raise_revive=true}
         body=revived
       end
-      if body and body.valid then entry.body=body;done=done+1 else left=left+1 end
-    end
-  end
-  for _,entry in pairs(requests.removals) do
-    if not (entry.mined_tick and not entry.entity.valid) then
-      if entry.mark_owned~=false and entry.entity.valid then
-        entry.mined_tick=game.tick
-        entry.entity.destroy{raise_destroy=true}
-        done=done+1
-      else left=left+1 end
+      if not body and entry.status=='foreign_occupant' then
+        -- Exactly the wanted object already stands there (placed by hand): take it as built.
+        local surface=game.surfaces[entry.surface]
+        for _,entity in ipairs(surface and surface.find_entities_filtered{position=entry.position,radius=0.05} or {}) do
+          -- No ghost was ever issued for it; the rest of the builder reads entry.ghost.valid and entry.unit.
+          if shape(entry,entity) then body=entity;entry.ghost=entry.ghost or {valid=false};entry.unit=entry.unit or entity.unit_number;break end
+        end
+      end
+      if body and body.valid then entry.body=body;entry.status='built';done=done+1 else left=left+1;work.instant_blocked=entry.id end
     end
   end
   return done,left

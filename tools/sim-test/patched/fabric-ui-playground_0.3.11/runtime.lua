@@ -2027,7 +2027,7 @@ local function instant_when_ready(work)
   db.instant_waited=(db.instant_waited or 0)+1
   if db.instant_waited>=20 then -- five seconds of checks without the plans closing
     db.instant_requested=nil;db.instant_waited=nil
-    if player then player.print('[Fabric] Instant build stays off: '..(work.robot_conflict and tostring(work.robot_conflict):gsub('[%w_%-/]+%.lua:%d+: ','') or 'some robot plans could not be finished at once (a footprint is occupied).')) end
+    if player then player.print('[Fabric] Instant build stays off: '..(work.robot_conflict and tostring(work.robot_conflict):gsub('[%w_%-/]+%.lua:%d+: ','') or (work.instant_blocked and ('the plan step '..work.instant_blocked:gsub(':.*','')..' could not be built at once, something else stands there. Remove it by hand and tick Instant build again.') or 'the open robot plans did not close. Tick Instant build again in a moment.'))) end
   end
 end
 local function robot_tick()
