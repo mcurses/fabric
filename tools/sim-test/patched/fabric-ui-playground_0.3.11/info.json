@@ -1,0 +1,17 @@
+{
+  "name": "fabric-ui-playground",
+  "version": "0.3.11",
+  "title": "Fabric",
+  "author": "Fabric",
+  "factorio_version": "2.1",
+  "dependencies": [
+    "base >= 2.1.24",
+    "space-age",
+    "elevated-rails",
+    "quality",
+    "cybersyn2",
+    "cybersyn",
+    "GhostScanner4IgnoreAssigned"
+  ],
+  "description": "Template library, world instances and entity continuity for Factorio."
+}

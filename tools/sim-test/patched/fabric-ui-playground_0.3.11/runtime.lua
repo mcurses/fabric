@@ -1,0 +1,2065 @@
+local S=require('__fabric-ui-playground__/snapshots')
+local D=require('__fabric-ui-playground__/diff')
+local G=require('__fabric-ui-playground__/ghosts')
+local Slots=require('__fabric-ui-playground__/slots')
+local seeds=require('__fabric-ui-playground__/fixtures/library')
+local Versions=require('__fabric-ui-playground__/templater_versions')
+local BlueprintRecords=require('__fabric-ui-playground__/blueprint_records')
+local Builder=require('__fabric-ui-playground__/builder')
+local InstantRetirement=require('__fabric-ui-playground__/instant_retirement')
+local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
+local ReferenceClaims=require('__fabric-ui-playground__/reference_claims')
+local M={}
+local function queue(task)
+  local job=storage.fabric_job
+  job.tasks[#job.tasks+1]=task
+end
+local function insert_tasks(tasks)
+  local job=storage.fabric_job
+  for i=#tasks,1,-1 do table.insert(job.tasks,job.index+1,tasks[i]) end
+end
+local function tile_tasks(tasks,sf,bounds,name)
+  for x=math.floor(bounds.left_top.x),math.ceil(bounds.right_bottom.x)-1,32 do
+    for y=math.floor(bounds.left_top.y),math.ceil(bounds.right_bottom.y)-1,32 do
+      tasks[#tasks+1]={kind='floor',surface=sf,bounds={left_top={x=x,y=y},right_bottom={x=math.min(x+32,bounds.right_bottom.x),y=math.min(y+32,bounds.right_bottom.y)}},name=name}
+    end
+  end
+end
+local function box(center,w,h,pad)
+  pad=pad or 0
+  return {left_top={x=center.x-w/2-pad,y=center.y-h/2-pad},right_bottom={x=center.x+w/2+pad,y=center.y+h/2+pad}}
+end
+local function floor(surface,bounds,name,filter)
+  local tiles={}
+  for x=math.floor(bounds.left_top.x),math.ceil(bounds.right_bottom.x)-1 do
+    for y=math.floor(bounds.left_top.y),math.ceil(bounds.right_bottom.y)-1 do
+      if not filter or filter({x=x,y=y}) then tiles[#tiles+1]={name=name,position={x,y}} end
+      if #tiles==8192 then surface.set_tiles(tiles,false,false,true,false);tiles={} end
+    end
+  end
+  if #tiles>0 then surface.set_tiles(tiles,false,false,true,false) end
+end
+local function generate(surface,bounds)
+  local mid={x=(bounds.left_top.x+bounds.right_bottom.x)/2,y=(bounds.left_top.y+bounds.right_bottom.y)/2}
+  surface.request_to_generate_chunks(mid,math.ceil(math.max(bounds.right_bottom.x-bounds.left_top.x,bounds.right_bottom.y-bounds.left_top.y)/64)+1)
+  surface.force_generate_chunk_requests()
+end
+local function surface(name)
+  return game.surfaces[name] or game.create_surface(name,{width=0,height=0,peaceful_mode=true,
+    autoplace_settings={entity={treat_missing_as_default=false,settings={}},decorative={treat_missing_as_default=false,settings={}}}})
+end
+local function hide_planning_surface(surface)
+  for _,force in pairs(game.forces) do
+    if not force.get_surface_hidden(surface) then force.set_surface_hidden(surface,true) end
+  end
+end
+local function owned_scratch_surface(key,label)
+  local db=M.store()
+  local owned=db[key]
+  if owned and owned.valid then
+    hide_planning_surface(owned)
+    return owned
+  end
+  local name,index=label,1
+  while game.surfaces[name] do
+    index=index+1
+    name=label..' '..index
+  end
+  db[key]=surface(name)
+  hide_planning_surface(db[key])
+  return db[key]
+end
+-- Retire the experimental World layer without changing the visible map.
+-- Keep full snapshots (including currently hidden content) for recovery.
+function M.retire_world_rows()
+  local db=storage.fabric_snapshot;if not db then return false end
+  local changed=false
+  for _,cell in ipairs(db.cells or {}) do
+    local removed={};local keep={}
+    for index,ref in ipairs(cell.items) do
+      if ref.world_snapshot then
+        db.retired_world_rows=db.retired_world_rows or {}
+        db.retired_world_rows[#db.retired_world_rows+1]={cell=cell.id,index=index,ref=S.copy(ref)}
+        removed[ref.id]=true;changed=true
+      else keep[#keep+1]=ref end
+    end
+    if next(removed) then
+      local baseline=cell.baseline
+      if baseline then
+        local deletions={}
+        for _,e in ipairs(baseline.entities or {}) do
+          if removed[(cell.owners or {})[e.name..'@'..D.key(e)]] then deletions[#deletions+1]={before=e} end
+        end
+        for _,t in ipairs(baseline.tiles or {}) do
+          if removed[(cell.owners or {})['tile/'..t.name..'@'..D.key(t)]] then deletions[#deletions+1]={before=t,tile=true} end
+        end
+        cell.baseline=D.apply(baseline,deletions)
+      end
+      for k,owner in pairs(cell.owners or {}) do if removed[owner] then cell.owners[k]=nil end end
+      cell.items=keep
+    end
+  end
+  if changed then M.scan_patches() end
+  return changed
+end
+function M.store() return storage.fabric_snapshot end
+function M.template(id) return M.store().templates[id] end
+function M.ref_name(ref)
+  if ref.neighbor_group then return "Neighbors" end
+  if ref.neighbor then local c=M.store().cells[ref.neighbor];return 'Neighbor · '..c.name end
+  local t=M.template(ref.template_id);return t and t.name or 'Missing template'
+end
+local function prepare_ref(ref)
+  ref.name=M.ref_name(ref)
+  ref.icon=ref.neighbor and 'utility/expand' or M.template(ref.template_id).icon
+  ref.overrides={};ref.override_fixture_v2=true
+  return ref
+end
+function M.catalog()
+  local out={};for _,id in ipairs(M.store().order) do out[#out+1]=M.template(id) end;return out
+end
+function M.layers(id,seen,assignments)
+  seen=seen or {};assert(not seen[id],'Recursive template reference')
+  local t=assert(M.template(id),'Missing template');seen[id]=true
+  local out={{snapshot=t.snapshot}}
+  for _,ref in ipairs(t.committed_refs) do
+    if not ref.preview_only then
+    for _,layer in ipairs(M.layers(ref.template_id,seen,ref.slot_assignments)) do
+      out[#out+1]={snapshot=S.transform(layer.snapshot,ref),reference=ref.id}
+    end
+    end
+  end
+  for _,layer in ipairs(Slots.layers(t,assignments,seen)) do out[#out+1]=layer end
+  seen[id]=nil;return out
+end
+function M.depends(id,target,seen)
+  if id==target then return true end
+  seen=seen or {};if seen[id] then return false end;seen[id]=true
+  for _,ref in ipairs(M.template(id).children) do
+    if M.depends(ref.template_id,target,seen) then return true end
+    for _,filler in pairs(ref.slot_assignments or {}) do if M.depends(filler,target,seen) then return true end end
+  end
+  return false
+end
+function M.flatten(id,assignments)
+  local db=M.store();db.preview_cache=db.preview_cache or {}
+  if not assignments and db.preview_cache[id] then return S.copy(db.preview_cache[id]) end
+  local layers=M.layers(id,nil,assignments)
+  if #layers==1 then return S.copy(layers[1].snapshot) end
+  -- Resolve overlaps through the same native build rules as the editor before
+  -- making a cursor blueprint; concatenation can contain colliding duplicates.
+  local sf=surface('Fabric Preview Composition')
+  hide_planning_surface(sf)
+  local bounds={left_top={x=0,y=0},right_bottom={x=0,y=0}}
+  for _,layer in ipairs(layers) do
+    local b=S.bounds(layer.snapshot)
+    bounds.left_top.x=math.min(bounds.left_top.x,b.left_top.x-4)
+    bounds.left_top.y=math.min(bounds.left_top.y,b.left_top.y-4)
+    bounds.right_bottom.x=math.max(bounds.right_bottom.x,b.right_bottom.x+4)
+    bounds.right_bottom.y=math.max(bounds.right_bottom.y,b.right_bottom.y+4)
+  end
+  generate(sf,bounds);S.clear(sf,bounds);floor(sf,bounds,'refined-concrete')
+  for _,layer in ipairs(layers) do S.place(sf,game.forces.player,layer.snapshot,{x=0,y=0}) end
+  S.settle(sf,game.forces.player)
+  local result=S.capture(sf,game.forces.player,bounds,{x=0,y=0})
+  S.clear(sf,bounds)
+  if not assignments then db.preview_cache[id]=S.copy(result) end
+  return result
+end
+local function stable(v)
+  if type(v)~='table' then return tostring(v) end
+  local keys={};for k in pairs(v) do keys[#keys+1]=k end
+  table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+  local parts={};for _,k in ipairs(keys) do parts[#parts+1]=tostring(k)..'='..stable(v[k]) end
+  return '{'..table.concat(parts,',')..'}'
+end
+function M.signature(snapshot)
+  local parts={};local names={}
+  for _,entity in ipairs(snapshot.entities or {}) do
+    local e=S.copy(entity);e.entity_number=nil
+    if e.direction==0 then e.direction=nil end
+    -- Circuit-driven outputs are simulation state, not authored configuration.
+    if e.control_behavior and e.control_behavior.circuit_set_filters then e.filters=nil end
+    if e.name=='ghost-scanner-ia' or e.name=='cybersyn2-combinator' then e.control_behavior=nil end
+    if e.tags then
+      e.tags['@i']=nil;e.tags['@e']=nil
+      e.tags.fabric_playground_cut_v1=nil
+      e.tags.fabric_pg_history_v1=nil
+      e.tags.fabric_pg_entity_v1=nil
+      if not next(e.tags) then e.tags=nil end
+    end
+    local text=stable(e);names[entity.entity_number]=text;parts[#parts+1]=text
+  end
+  for _,wire in ipairs(snapshot.wires or {}) do
+    local a=(names[wire[1]] or '?')..':'..wire[2];local b=(names[wire[3]] or '?')..':'..wire[4]
+    if a>b then a,b=b,a end;parts[#parts+1]='wire:'..a..'>'..b
+  end
+  for _,tile in ipairs(snapshot.tiles or {}) do parts[#parts+1]='tile:'..stable(tile) end
+  table.sort(parts);return table.concat(parts,'\n')
+end
+function M.capture(t)
+  t.capture_serial=(t.capture_serial or 0)+1
+  if not t.area or not t.area.built then return S.copy(t.snapshot) end
+  return S.capture(M.store().collection_surface,game.forces.player,t.area.edit_bounds,t.area.center,t.area.excluded)
+end
+local function ref_signature(refs)
+  local out={}
+  for _,ref in ipairs(refs or {}) do
+    out[#out+1]={id=ref.id,template_id=ref.template_id,x=ref.x or 0,y=ref.y or 0,direction=ref.direction or 0,
+      flip_horizontal=ref.flip_horizontal or false,flip_vertical=ref.flip_vertical or false,
+      preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {}}
+  end
+  return stable(out)
+end
+function M.dirty(t)
+  if t.draft_dirty or ref_signature(t.children)~=ref_signature(t.committed_refs) then return true end
+  return false
+end
+function M.check_dirty(t)
+  if t.area and t.area.built then
+    t.draft_dirty=M.signature(M.capture(t))~=t.area.baseline
+  end
+  return M.dirty(t)
+end
+local function clear_underlay(area)
+  G.clear(area.underlay);area.underlay={}
+end
+function M.underlay(player,t,previews)
+  local area=t.area;if not area then return end
+  clear_underlay(area)
+  if t.show_underlay~=false then
+    if t.origin_id then area.underlay=G.show(M.store().collection_surface,M.flatten(t.origin_id),area.center) end
+    for _,ref in ipairs(t.children) do if ref.preview_only then
+      for _,ghost in ipairs(G.show(M.store().collection_surface,S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref),area.center)) do area.underlay[#area.underlay+1]=ghost end
+    end end
+  end
+  for _,layer in ipairs(Slots.author_layers(t,previews)) do
+    for _,ghost in ipairs(G.show(M.store().collection_surface,layer.snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
+  end
+end
+function M.center_for(t)
+  if M.store().catalog_compacted then
+    local bottom=0
+    for _,other in ipairs(M.catalog()) do if other.area then bottom=math.max(bottom,other.area.edit_bounds.right_bottom.y) end end
+    return {x=t.width/2+t.padding,y=bottom+32+t.height/2+t.padding}
+  end
+  local x,y,row_height=0,0,0
+  for i,id in ipairs(M.store().order) do
+    local item=M.template(id);local w=item.width+2*item.padding;local h=item.height+2*item.padding
+    if (i-1)%4==0 and i>1 then x=0;y=y+row_height+32;row_height=0 end
+    if item==t then return {x=x+w/2,y=y+h/2} end
+    x=x+w+32;row_height=math.max(row_height,h)
+  end
+end
+function M.render_editor(player,t,own)
+  if storage.fabric_job and not storage.fabric_job.in_task then queue{kind='editor',id=t.id,own=own};return end
+  local area=t.area;if not area then return end
+  t.review_cache=nil
+  local sf=M.store().collection_surface
+  local was_dirty=own and (t.draft_dirty or (area.baseline and M.signature(own)~=area.baseline)) or false
+  if not (storage.fabric_job and storage.fabric_job.prepared) then S.clear(sf,area.edit_bounds);floor(sf,area.edit_bounds,'refined-concrete') end
+  area.groups={};area.excluded={}
+  S.place(sf,player.force,own or t.snapshot,area.center)
+  for _,ref in ipairs(t.children) do
+    prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
+    for _,layer in ipairs(ref.preview_only and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
+      for _,e in ipairs(S.place(sf,player.force,S.transform(layer.snapshot,ref),area.center)) do
+        group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
+      end
+    end
+    area.groups[ref.id]=group
+  end
+  area.built=true
+  -- Normalize the original snapshot through the engine once for stable comparison.
+  if not own or not area.baseline then
+    local normalized, observed=S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded)
+    area.baseline=M.signature(normalized)
+    area.review_baseline,area.review_observed=normalized,observed
+  else
+    area.review_observed=nil
+  end
+  t.draft_dirty=was_dirty
+  if player.surface==sf and S.inside(player.position,area.edit_bounds) then M.underlay(player,t) else clear_underlay(area) end
+end
+function M.ensure_area(player,t)
+  if t.area then return t.area end
+  local sf=M.store().collection_surface
+  local center=M.center_for(t)
+  local edit=box(center,t.width,t.height,t.padding)
+  local bounds=box(center,t.width,t.height)
+  t.area={template=t,center=center,left_top=bounds.left_top,right_bottom=bounds.right_bottom,edit_bounds=edit,groups={}}
+  if not storage.fabric_job then generate(sf,edit);floor(sf,edit,'refined-concrete') end
+  t.area.border=rendering.draw_rectangle{surface=sf,left_top=bounds.left_top,right_bottom=bounds.right_bottom,color={0.2,0.9,1},width=3}
+  t.area.padding_border=rendering.draw_rectangle{surface=sf,left_top=edit.left_top,right_bottom=edit.right_bottom,color={0.35,0.35,0.4},width=1}
+  M.render_editor(player,t)
+  player.force.chart(sf,edit)
+  return t.area
+end
+local function cell_layers(cell)
+  local layers={}
+  for _,ref in ipairs(cell.items) do
+    if not ref.neighbor then
+      for _,l in ipairs(M.layers(ref.template_id,nil,ref.slot_assignments)) do layers[#layers+1]={snapshot=S.transform(l.snapshot,ref),key=ref.id} end
+    end
+  end
+  return layers
+end
+function M.neighbors()
+  local db=M.store()
+  for _,cell in ipairs(db.cells) do
+    local wanted={}
+    for _,other in ipairs(db.cells) do
+      if other~=cell then
+        for _,layer in ipairs(cell_layers(other)) do
+          local b=S.shift_bounds(S.bounds(layer.snapshot),other.center)
+          if S.intersects(b,cell.bounds) then wanted[other.id]=true;break end
+        end
+      end
+    end
+    local keep={};local found={}
+    for _,ref in ipairs(cell.items) do
+      if not ref.neighbor or wanted[ref.neighbor] then keep[#keep+1]=prepare_ref(ref);if ref.neighbor then found[ref.neighbor]=true end end
+    end
+    for _,other in ipairs(db.cells) do
+      if wanted[other.id] and not found[other.id] then
+        keep[#keep+1]=prepare_ref{id=db.next_ref,neighbor=other.id};db.next_ref=db.next_ref+1
+      end
+    end
+    if not cell.neighbor_order_initialized then
+      local ordered={}
+      for _,ref in ipairs(keep) do if ref.origin then ordered[#ordered+1]=ref end end
+      for _,ref in ipairs(keep) do if ref.neighbor then ordered[#ordered+1]=ref end end
+      for _,ref in ipairs(keep) do if not ref.neighbor and not ref.origin then ordered[#ordered+1]=ref end end
+      keep=ordered;cell.neighbor_order_initialized=true
+    end
+    cell.items=keep
+    if not cell.neighbors_expanded then M.collapse_neighbors(cell) end
+  end
+end
+function M.neighbor_group(cell)
+  local group={id=-cell.id,neighbor=true,neighbor_group=true,name='Neighbors',icon='utility/list_view',members={},patches={}}
+  for _,ref in ipairs(cell.items) do if ref.neighbor then
+    group.members[#group.members+1]=ref
+    for _,patch in ipairs(ref.patches or {}) do group.patches[#group.patches+1]=patch end
+  end end
+  return group
+end
+function M.collapse_neighbors(cell)
+  local ordered={};local inserted=false
+  for _,ref in ipairs(cell.items) do
+    if ref.neighbor then
+      if not inserted then
+        for _,neighbor in ipairs(cell.items) do if neighbor.neighbor then ordered[#ordered+1]=neighbor end end
+        inserted=true
+      end
+    else ordered[#ordered+1]=ref end
+  end
+  cell.items=ordered
+end
+function M.reference_snapshot(cell,ref)
+  if ref.neighbor_group then
+    local result=S.empty()
+    for _,member in ipairs(ref.members) do for _,e in ipairs(M.reference_snapshot(cell,member).entities) do result.entities[#result.entities+1]=e end end
+    return result
+  end
+  local result=S.empty();result.wires={}
+  local layers=ref.neighbor and cell_layers(M.store().cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
+  local center=ref.neighbor and M.store().cells[ref.neighbor].center or cell.center
+  for _,layer in ipairs(layers) do
+    local data=ref.neighbor and S.copy(layer.snapshot) or S.transform(layer.snapshot,ref)
+    for _,e in ipairs(data.entities or {}) do
+      local copy=S.copy(e);copy.position.x=copy.position.x+center.x-cell.center.x;copy.position.y=copy.position.y+center.y-cell.center.y
+      if S.inside({x=copy.position.x+cell.center.x,y=copy.position.y+cell.center.y},cell.bounds) then copy.entity_number=#result.entities+1;result.entities[#result.entities+1]=copy end
+    end
+  end
+  return result
+end
+function M.slot_reference(ref,index)
+  local host=M.template(ref.template_id)
+  local id=ref.slot_assignments and ref.slot_assignments[index]
+  local slot=(host.slot_definitions or {})[index]
+  if not id or not slot then return nil end
+  local filler=M.template(id);if not slot.anchor or not filler.slot_anchor then return nil end
+  local proxy=S.copy(ref);proxy.template_id=id;proxy.name='Slot '..index..' · '..filler.name;proxy.icon=filler.icon
+  proxy.slot_assignments=nil;proxy.slot_transform=Slots.transform(slot,filler);proxy.patches={}
+  for _,c in ipairs(ref.patches or {}) do if c.slot==index then proxy.patches[#proxy.patches+1]=c end end
+  return proxy
+end
+local function classify_slots(cell,ref)
+  if not next(ref.slot_assignments or {}) then return end
+  local footprints={};local exact={}
+  local host=M.template(ref.template_id)
+  for _,layer in ipairs(Slots.layers(host,ref.slot_assignments)) do
+    local data=S.transform(layer.snapshot,ref);footprints[layer.slot]=S.bounds(data)
+    for _,e in ipairs(data.entities or {}) do exact[e.name..'@'..D.key(e)]=layer.slot end
+  end
+  for _,change in ipairs(ref.patches or {}) do
+    local e=change.before or change.after;change.slot=exact[e.name..'@'..D.key(e)]
+    if not change.slot and change.kind=='Added' then
+      for index,bounds in pairs(footprints) do if S.inside(e.position,bounds) then change.slot=index end end
+    end
+  end
+end
+local function scope_world_baseline(cell)
+  if cell.exact_baseline_bounds then return end
+  local baseline=cell.baseline
+  local included={}
+  local entities={}
+  for _,entity in ipairs(baseline.entities or {}) do
+    local position={x=cell.center.x+entity.position.x,y=cell.center.y+entity.position.y}
+    if S.inside(position,cell.bounds) then
+      included[entity.entity_number]=true
+      entities[#entities+1]=entity
+    elseif cell.observed then
+      cell.observed[entity.entity_number]=nil
+    end
+  end
+  local wires={}
+  for _,wire in ipairs(baseline.wires or {}) do
+    if included[wire[1]] and included[wire[3]] then wires[#wires+1]=wire end
+  end
+  baseline.entities,baseline.wires=entities,wires
+  cell.exact_baseline_bounds=true
+end
+
+local function adopt_legacy_world_baseline(cell,current,observed,sources)
+  if cell.observed or not observed then return end
+  -- Legacy saves kept the exact rendered LuaEntity references in each group.
+  -- A geometrically identical replacement cannot appear in this identity set.
+  local claimants={}
+  for ref_id,group in pairs(cell.groups or {}) do
+    for _,entity in ipairs(group.entities or {}) do
+      if entity.valid and entity.type~='entity-ghost' and entity.unit_number then
+        local unit=entity.unit_number
+        local claimant=claimants[unit]
+        if claimant==nil then
+          claimant={entity=entity,groups={}}
+          claimants[unit]=claimant
+        end
+        if claimant and claimant.entity==entity then claimant.groups[ref_id]=true else claimants[unit]=false end
+      end
+    end
+  end
+  local live={}
+  for _,record in ipairs(current.entities or {}) do
+    local key=Builder.plan_key(record)
+    if live[key]~=nil then live[key]=false else live[key]=record end
+  end
+  local adopted={}
+  local owners=cell.owners or {}
+  for _,record in ipairs(cell.baseline.entities or {}) do
+    local match=live[Builder.plan_key(record)]
+    local number=match and match.entity_number
+    local source=number and sources[number]
+    local claimant=source and source.unit_number and claimants[source.unit_number]
+    local claims=claimant and claimant.entity==source and claimant.groups
+    local owner_key=record.name..'@'..D.key(record)
+    local owner=owners[owner_key]
+    if claims and not owner then
+      local first=next(claims)
+      if first and not next(claims,first) then owner=first end
+    end
+    if claims and owner and claims[owner] and observed[number]
+      and D.signature(record)==D.signature(match) then
+      adopted[record.entity_number]=observed[number]
+      owners[owner_key]=owner
+    end
+  end
+  cell.observed,cell.owners=adopted,owners
+end
+
+function M.scan_patches(cells)
+  local db=M.store()
+  for _,cell in ipairs(cells or db.cells) do
+    if cell.baseline then
+      scope_world_baseline(cell)
+      local force=game.forces[db.force_index or 'player']
+      local current,observed,sources=S.capture(db.world_surface,force,cell.bounds,cell.center,nil,db.build_mode=='robots')
+      ReferenceClaims.exclude_unlinked(current,observed,sources,cell.unlinked_units)
+      adopt_legacy_world_baseline(cell,current,observed,sources)
+      local changes=D.compare(cell.baseline,current,cell.observed,observed)
+      local old={};local footprints={}
+      for _,ref in ipairs(cell.items) do if not ref.neighbor then footprints[ref.id]=S.bounds(M.reference_snapshot(cell,ref)) end end
+      for _,ref in ipairs(cell.items) do
+        for _,c in ipairs(ref.patches or {}) do old[D.key(c.after or c.before)]=ref.id end
+        ref.patches={}
+      end
+      for _,c in ipairs(changes) do
+        local e=c.before or c.after
+        local owner=cell.owners and cell.owners[e.name..'@'..D.key(e)] or old[D.key(e)]
+        if not owner then
+          local distance=math.huge
+          for _,ref in ipairs(cell.items) do if not ref.neighbor then
+            local b=footprints[ref.id]
+            local dx=math.max(b.left_top.x-e.position.x,0,e.position.x-b.right_bottom.x)
+            local dy=math.max(b.left_top.y-e.position.y,0,e.position.y-b.right_bottom.y)
+            local candidate=dx*dx+dy*dy+(ref.origin and 1000000 or 0)
+            if candidate<=distance then distance=candidate;owner=ref.id end
+          end end
+        end
+        for _,ref in ipairs(cell.items) do if ref.id==owner then ref.patches[#ref.patches+1]=c;break end end
+      end
+      for _,ref in ipairs(cell.items) do if not ref.neighbor then classify_slots(cell,ref) end end
+    end
+  end
+end
+local function restore_patch_settings(target,snapshot,center)
+  local scratch=owned_scratch_surface('patch_planning_surface','Fabric Patch Planning')
+  local position={x=snapshot.position.x+center.x,y=snapshot.position.y+center.y}
+  local bounds=box(position,16,16)
+  generate(scratch,bounds)
+  S.clear(scratch,bounds)
+  floor(scratch,bounds,'refined-concrete')
+  local source=S.empty()
+  source.entities={S.copy(snapshot)}
+  source.entities[1].entity_number=1
+  S.place(scratch,target.force,source,center)
+  local staged=S.find(scratch,snapshot,center)
+  assert(staged,'Fabric could not stage the settings to restore.')
+  Builder.copy_settings(target,staged)
+  S.clear(scratch,bounds)
+end
+
+function M.apply_world_changes(cell,changes,reverse)
+  local db=M.store()
+  assert(db.build_mode~='robots' or #changes==0,
+    'Robot mode does not rewrite world patches directly. Publish a template change or use normal Factorio construction.')
+  local sf=db.world_surface
+  for _,c in ipairs(changes) do
+    local before,after=c.before,c.after;if reverse then before,after=after,before end
+    if c.tile then
+      local e=after or before
+      sf.set_tiles{{name=after and after.name or 'refined-concrete',position={cell.center.x+e.position.x,cell.center.y+e.position.y}}}
+    else
+      local observation=reverse and c.after_observation
+      local target=before and S.find(sf,before,cell.center)
+      assert(not ReferenceClaims.is_unlinked(cell.unlinked_units,target),'This patch targets an unlinked entity.')
+      if observation then
+        local current=target and S.observe(target)
+        assert(current and current.id==observation.id and current.unit==observation.unit,
+          'This patch is out of date. Reopen patch review and retry.')
+      end
+      local in_place=observation and after and before.name==after.name
+        and D.key(before)==D.key(after) and (before.quality or 'normal')==(after.quality or 'normal')
+      if in_place then
+        local rotated=S.copy(before)
+        rotated.direction=after.direction
+        if (before.direction or 0)~=(after.direction or 0) then
+          target.direction=after.direction or 0
+          assert(target.direction==(after.direction or 0),'Factorio could not restore the entity rotation.')
+        end
+        if D.signature(rotated)~=D.signature(after) then restore_patch_settings(target,after,cell.center) end
+      else
+        if target then
+          if observation then Builder.require_safe_removal(target) end
+          target.destroy{raise_destroy=true}
+        end
+        if after then
+          local data=S.empty();data.entities={S.copy(after)};data.entities[1].entity_number=1
+          if (reverse and c.before_observation) or (cell.unlinked_units and next(cell.unlinked_units)) then
+            Builder.place(sf,game.forces.player,{snapshot=data,center=cell.center},{})
+          else
+            S.place(sf,game.forces.player,data,cell.center)
+          end
+        end
+      end
+      -- Reset explicitly restores an authored piece, so bind its exact runtime unit
+      -- to the existing baseline instead of treating it as a foreign replacement.
+      if after and reverse and cell.observed and c.before_observation then
+        local restored=S.find(sf,after,cell.center)
+        if restored then cell.observed[after.entity_number]=S.observe(restored) end
+      end
+    end
+  end
+end
+function M.patch_action(player,cell,ref,changes,commit)
+  if commit then
+    assert(not ref.neighbor,'Open the neighbor to edit its source templates.')
+    assert(not next(ref.slot_assignments or {}),'Edit the filled slot templates directly in the collection to stitch their changes.')
+    local t=M.template(ref.template_id);local mapped={}
+    local inverse={direction=(-(ref.direction or 0))%16}
+    for _,c in ipairs(changes) do
+      local copy=S.copy(c)
+      for _,key in ipairs({'before','after'}) do if c[key] then
+        local data=S.empty();data.entities={S.copy(c[key])}
+        data.entities[1].position.x=data.entities[1].position.x-(ref.x or 0);data.entities[1].position.y=data.entities[1].position.y-(ref.y or 0)
+        data=S.transform(data,inverse);data=S.transform(data,{flip_horizontal=ref.flip_horizontal,flip_vertical=ref.flip_vertical})
+        if ref.slot_transform then
+          local tr=ref.slot_transform
+          data.entities[1].position.x=data.entities[1].position.x-tr.x;data.entities[1].position.y=data.entities[1].position.y-tr.y
+          data=S.transform(data,{direction=(-(tr.direction or 0))%16})
+        end
+        copy[key]=data.entities[1]
+      end end
+      mapped[#mapped+1]=copy
+    end
+    local own=D.apply(t.snapshot,mapped)
+    M.ensure_area(player,t);M.render_editor(player,t,own)
+    M.apply_world_changes(cell,changes,true);ref.patches={}
+    M.commit(player,t,own)
+  else M.apply_world_changes(cell,changes,true);M.scan_patches() end
+end
+function M.rebuild_world(player)
+  if storage.fabric_job and not storage.fabric_job.in_task then queue{kind='world'};return end
+  local db=M.store();if not db.world_origin then return end
+  assert(db.build_mode~='robots','Request robot reconciliation through the Fabric command queue.')
+  local legacy_fixture=script.active_mods['fabric-ui-test-driver'] and script.test_arg=='unit'
+  if (db.world_cell_cache_v2 or db.world_built_bounds) and not legacy_fixture then
+    -- Startup migrations have no GUI queue yet, but must use the same safe
+    -- world planner as interactive commands.
+    if storage.fabric_job then return M.run_task(player,{kind='world'}) end
+    local immediate={tasks={},index=0,in_task=true,synchronous=true}
+    storage.fabric_job=immediate
+    local ok,err=pcall(function()
+      if not db.world_cell_cache_v2 then M.run_task(player,{kind='world',prime=true}) end
+      M.run_task(player,{kind='world'})
+      while immediate.index<#immediate.tasks do
+        immediate.index=immediate.index+1
+        M.run_task(player,immediate.tasks[immediate.index])
+      end
+    end)
+    storage.fabric_job=nil
+    if not ok then error(err) end
+    return
+  end
+  db.world_cell_cache=nil;db.world_cell_cache_v2=nil;db.world_outer_signature=nil
+  M.scan_patches()
+  M.neighbors()
+  local sf=db.world_surface
+  local extent={left_top={x=db.cells[1].left_top.x,y=db.cells[1].left_top.y},right_bottom={x=db.cells[1].right_bottom.x,y=db.cells[1].right_bottom.y}}
+  for _,cell in ipairs(db.cells) do
+    for _,layer in ipairs(cell_layers(cell)) do
+      local b=S.shift_bounds(S.bounds(layer.snapshot),cell.center)
+      extent.left_top.x=math.min(extent.left_top.x,b.left_top.x);extent.left_top.y=math.min(extent.left_top.y,b.left_top.y)
+      extent.right_bottom.x=math.max(extent.right_bottom.x,b.right_bottom.x);extent.right_bottom.y=math.max(extent.right_bottom.y,b.right_bottom.y)
+    end
+  end
+  if db.world_built_bounds then S.clear(sf,db.world_built_bounds) end
+  generate(sf,extent);S.clear(sf,extent);floor(sf,extent,'grass-1');db.world_built_bounds=extent
+  local function outside(p)
+    for _,cell in ipairs(db.cells) do if S.inside(p,cell.bounds) then return false end end
+    return true
+  end
+  -- The outermost cells still have extensions: do not cut off ramp supports or rails.
+  db.world_outer_receipts={}
+  for _,cell in ipairs(db.cells) do
+    floor(sf,cell.bounds,'refined-concrete');cell.groups={}
+    for _,layer in ipairs(cell_layers(cell)) do
+      Builder.remember_placement(db.world_outer_receipts,S.place(sf,player.force,layer.snapshot,cell.center,outside))
+    end
+  end
+  for _,cell in ipairs(db.cells) do
+    for _,ref in ipairs(cell.items) do
+      local group={name=M.ref_name(ref),icon=ref.icon,entities={}}
+      local layers,center
+      if ref.neighbor then layers=cell_layers(db.cells[ref.neighbor]);center=db.cells[ref.neighbor].center
+      else layers=M.layers(ref.template_id,nil,ref.slot_assignments);center=cell.center end
+      for _,layer in ipairs(layers) do
+        local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
+        for _,e in ipairs(S.place(sf,player.force,snapshot,center,cell.bounds)) do group.entities[#group.entities+1]=e end
+      end
+      cell.groups[ref.id]=group
+    end
+  end
+  -- Rails crossing a cell boundary may need a support from a later cell.
+  S.settle(sf,player.force)
+  for _,cell in ipairs(db.cells) do
+    for _,layer in ipairs(cell_layers(cell)) do S.rewire(sf,layer.snapshot,cell.center) end
+    for _,ref in ipairs(cell.items) do
+      local group=cell.groups[ref.id];group.entities={}
+      local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
+      local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
+      for _,layer in ipairs(layers) do
+        local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
+        for _,e in ipairs(snapshot.entities or {}) do
+          local pos={x=e.position.x+center.x,y=e.position.y+center.y}
+          if S.inside(pos,cell.bounds) then
+            local real=S.find(sf,e,center);if real then group.entities[#group.entities+1]=real end
+          end
+        end
+      end
+    end
+  end
+  for _,cell in ipairs(db.cells) do
+    cell.baseline,cell.observed=S.capture(sf,player.force,cell.bounds,cell.center)
+    cell.exact_baseline_bounds=true
+    cell.owners={}
+    for _,ref in ipairs(cell.items) do
+      for _,entity in ipairs((cell.groups[ref.id] or {}).entities or {}) do
+        if entity.valid then local key=entity.name..'@'..(entity.position.x-cell.center.x)..','..(entity.position.y-cell.center.y);if not ref.neighbor or not cell.owners[key] then cell.owners[key]=ref.id end end
+      end
+    end
+    for _,ref in ipairs(cell.items) do M.apply_world_changes(cell,ref.patches or {}) end
+  end
+end
+local function read_legacy_generation(encoded)
+  if type(encoded)~='string' then return nil end
+  local ok,parts=pcall(helpers.json_to_table,encoded)
+  if not ok or type(parts)~='table' then return nil end
+  for _,part in ipairs(parts) do
+    if type(part.snapshot)~='table' or type(part.center)~='table' then return nil end
+    local ids,wires={},{}
+    for _,entity in ipairs(part.snapshot.entities or {}) do ids[entity.entity_number]=true end
+    for _,wire in ipairs(part.snapshot.wires or {}) do
+      if ids[wire[1]] and ids[wire[3]] then wires[#wires+1]=wire end
+    end
+    part.snapshot.wires=wires
+  end
+  return parts
+end
+
+local function same_parts(previous,desired)
+  if not previous or #previous~=#desired then return false end
+  for i,part in ipairs(desired) do
+    local old=previous[i]
+    if part.ref~=old.ref or part.center.x~=old.center.x or part.center.y~=old.center.y
+      or M.signature(part.snapshot)~=M.signature(old.snapshot) then return false end
+  end
+  return true
+end
+
+local function outer_destination(db,entity)
+  for _,cell in ipairs(db.cells) do
+    if not cell.baseline and S.inside(entity.position,cell.bounds) then return cell end
+  end
+end
+
+local function initialize_groups(cell)
+  cell.groups={}
+  for _,ref in ipairs(cell.items) do
+    cell.groups[ref.id]={name=M.ref_name(ref),icon=ref.icon,entities={}}
+  end
+end
+
+local function world_transaction(job)
+  return job and (job.world_transaction or job.slot_transaction)
+end
+
+local function plan_world_edit(player,task,job,db)
+  local tx=world_transaction(job)
+  local previous,next_ref,last_count={},db.next_ref,db.last_rebuilt_cells
+  for _,cell in ipairs(db.cells) do
+    previous[cell.id]={items=cell.items,neighbors=cell.neighbor_order_initialized}
+    cell.items=S.copy(cell.items)
+  end
+  tx.planning=true
+  local ok,err=pcall(function()
+    tx.before_composition=assert(M.run_task(player,{kind='world',inspect=true}),'The world has no published origin.')
+    for _,cell in ipairs(db.cells) do
+      cell.items=S.copy(previous[cell.id].items)
+      cell.neighbor_order_initialized=previous[cell.id].neighbors
+    end
+    db.next_ref=next_ref
+    local target=assert(db.cells[tx.cell],'The target instance is no longer available.')
+    if tx.insert then
+      assert(tx.insert.id==next_ref,'The reference ID has already been used.')
+      table.insert(target.items,math.min(tx.index or (#target.items+1),#target.items+1),tx.insert)
+      db.next_ref=next_ref+1
+    else
+      local selected,index
+      for i,ref in ipairs(target.items) do if ref.id==tx.ref then selected,index=ref,i;break end end
+      assert(selected,'The host reference is no longer available.')
+      if tx.remove then
+        assert(not selected.origin and not selected.neighbor,'Only a placed template can be removed.')
+        table.remove(target.items,index)
+      else
+        assert(helpers.table_to_json(selected.slot_assignments or {})==helpers.table_to_json(tx.before),
+          'Slot assignments changed before Fabric could plan them.')
+        selected.slot_assignments=tx.assignments
+      end
+    end
+    M.run_task(player,task)
+    tx.planned={}
+    for _,cell in ipairs(db.cells) do
+      tx.planned[cell.id]={items=cell.items,neighbors=cell.neighbor_order_initialized}
+    end
+    tx.next_ref,tx.last_count=db.next_ref,db.last_rebuilt_cells
+  end)
+  tx.planning=nil
+  for _,cell in ipairs(db.cells) do
+    cell.items=previous[cell.id].items
+    cell.neighbor_order_initialized=previous[cell.id].neighbors
+  end
+  db.next_ref,db.last_rebuilt_cells=next_ref,last_count
+  if not ok then error(err,0) end
+end
+
+function M.reject_unstarted_world_edit(job)
+  local tx=world_transaction(job)
+  local standalone=job.action=='placement_finish' and #job.tasks==0 and M.store().build_mode=='robots'
+  if (not tx and job.action~='slot_apply' and not standalone) or (tx and (tx.committed or (tx.instant_retirement and tx.instant_retirement.started))) then return false end
+  for _,area in ipairs(tx and tx.scratch or {}) do
+    if area.surface.valid then S.clear(area.surface,area.bounds) end
+  end
+  return true
+end
+
+local function robot_work(job)
+  local work=RobotBuilder.work(true)
+  if job.robot_build and not work.robot_build then
+    work.robot_build=job.robot_build
+    work.build_receipts=job.build_receipts or {}
+    work.configured=job.configured or {}
+  end
+  return work
+end
+
+local function fold_robot_cell(cell,player)
+  local work=RobotBuilder.work()
+  if not (work and work.robot_build and cell.baseline and cell.observed) then return end
+  local requests=work.robot_build
+  local pulse=work.scopes[cell.id]
+  if not pulse then return end
+  RobotBuilder.await(work,true)
+  local snapshot,observed,sources=S.capture(M.store().world_surface,player.force,cell.bounds,cell.center,nil,true)
+  local owners=pulse.owners
+  if not owners then
+    owners={}
+    for _,part in ipairs((M.store().world_generations or {})[cell.id] or {}) do
+      for _,entity in ipairs(part.snapshot.entities) do
+        local key=Builder.plan_key(entity,part.center)
+        if owners[key]==nil then owners[key]=part.ref
+        elseif owners[key]~=part.ref then owners[key]=false end
+      end
+    end
+  end
+  Builder.fold_robot(cell,snapshot,observed,sources,work.build_receipts[cell.id] or {},
+    requests.removals,requests.builds,work.configured and work.configured[cell.id],pulse.plan,owners)
+end
+
+local function configure_outer_body(world,force,entity,id,before,desired,part)
+  local position=entity.position
+  local footprint=S.bounds{entities={{name=desired.name,position={x=0,y=0}}}}
+  local bounds=S.shift_bounds(footprint,position)
+  bounds.left_top.x=bounds.left_top.x-8;bounds.left_top.y=bounds.left_top.y-8
+  bounds.right_bottom.x=bounds.right_bottom.x+8;bounds.right_bottom.y=bounds.right_bottom.y+8
+  local function payload()
+    local current,_,sources=S.capture(world,force,bounds,part.center,nil,true)
+    for _,record in ipairs(current.entities) do
+      if sources[record.entity_number]==entity then return record end
+    end
+  end
+  local actual=payload()
+  if not actual or entity.to_be_deconstructed() then
+    return false,'The exact exterior body for '..id..' cannot be configured.'
+  end
+  if D.signature(actual)==D.signature(desired) then return true end
+  if D.signature(actual)~=D.signature(before) then
+    return false,'The exterior body for '..id..' has local settings.',true
+  end
+  local scratch=owned_scratch_surface('outer_planning_surface','Fabric Exterior Planning')
+  local ok,err=pcall(function()
+    generate(scratch,bounds);S.clear(scratch,bounds);floor(scratch,bounds,'refined-concrete')
+    S.place(scratch,force,part.snapshot,part.center,bounds,true)
+    S.settle(scratch,force)
+    local source=S.find(scratch,desired,part.center)
+    assert(source and Builder.world_key(source)==id,'Fabric could not prepare exterior settings for '..id..'.')
+    Builder.copy_settings(entity,source)
+    local applied=payload()
+    assert(applied and D.signature(applied)==D.signature(desired),'The engine did not confirm the exterior settings for '..id..'.')
+  end)
+  S.clear(scratch,bounds)
+  if not ok then return false,tostring(err) end
+  return true
+end
+
+local function desired_robot_specs(parts,outer)
+  local result={}
+  for _,part in ipairs(parts) do
+    for _,spec in ipairs(part.snapshot.entities or {}) do
+      local id=Builder.plan_key(spec,part.center)
+      if not outer or not result[id] then
+        result[id]={spec=spec,center=part.center,part=outer and part or nil}
+      end
+    end
+  end
+  return result
+end
+
+local function keep_boundary_signals(desired,cell,placements)
+  local indexed,positions,suggestions={}, {}, {}
+  local serial=0
+  local function signal(entity)
+    local prototype=prototypes.entity[entity.name]
+    return prototype and (prototype.type=='rail-signal' or prototype.type=='rail-chain-signal')
+  end
+  local function signal_position(entity,p)
+    return p.x..','..p.y..':'..(entity.rail_layer or 'ground')
+  end
+  local function offset(entity,center)
+    return {x=entity.position.x+center.x,y=entity.position.y+center.y}
+  end
+  for _,entity in ipairs(desired.entities) do
+    indexed[Builder.plan_key(entity,cell.center)]=entity.entity_number
+    serial=math.max(serial,entity.entity_number)
+    if signal(entity) then positions[signal_position(entity,offset(entity,cell.center))]=true end
+  end
+  local bounds=cell.bounds
+  for _,layer in ipairs(placements) do
+    for _,entity in ipairs(layer.snapshot.entities or {}) do
+      if signal(entity) then
+        local p=offset(entity,layer.center)
+        local edge=math.min(p.x-bounds.left_top.x,p.y-bounds.left_top.y,bounds.right_bottom.x-p.x,bounds.right_bottom.y-p.y)
+        local slot=signal_position(entity,p)
+        if edge<=3 and S.inside(p,bounds) and not positions[slot] then
+          suggestions[slot]={entity=entity,position=p,layer=layer}
+        end
+      end
+    end
+  end
+  local keys,added={},{}
+  for key in pairs(suggestions) do keys[#keys+1]=key end
+  table.sort(keys)
+  for _,key in ipairs(keys) do
+    local item=suggestions[key]
+    local copy=S.copy(item.entity)
+    serial=serial+1
+    copy.entity_number=serial
+    copy.position={x=item.position.x-cell.center.x,y=item.position.y-cell.center.y}
+    desired.entities[#desired.entities+1]=copy
+    indexed[Builder.plan_key(copy,cell.center)]=serial
+    added[serial]=true
+  end
+  if not next(added) then return end
+  local recorded={}
+  local function wire_key(wire)
+    local a,b=wire[1]..':'..wire[2],wire[3]..':'..wire[4]
+    return a<b and (a..'>'..b) or (b..'>'..a)
+  end
+  desired.wires=desired.wires or {}
+  for _,wire in ipairs(desired.wires) do recorded[wire_key(wire)]=true end
+  for _,layer in ipairs(placements) do
+    local endpoints={}
+    for _,entity in ipairs(layer.snapshot.entities or {}) do
+      endpoints[entity.entity_number]=indexed[Builder.plan_key(entity,layer.center)]
+    end
+    for _,wire in ipairs(layer.snapshot.wires or {}) do
+      local a,b=endpoints[wire[1]],endpoints[wire[3]]
+      if a and b and (added[a] or added[b]) then
+        local link={a,wire[2],b,wire[4]}
+        local key=wire_key(link)
+        if not recorded[key] then
+          desired.wires[#desired.wires+1]=link
+          recorded[key]=true
+        end
+      end
+    end
+  end
+end
+
+function M.run_task(player,task,background)
+  local db=M.store();local job=background or storage.fabric_job
+  assert(not db.attached or player.force.index==db.force_index,'Fabric player changed force during this job.')
+  if task.kind=='generate_region' then generate(task.surface,task.bounds)
+  elseif task.kind=='generate' then task.surface.request_to_generate_chunks(task.position,0);task.surface.force_generate_chunk_requests()
+  elseif task.kind=='floor' then floor(task.surface,task.bounds,task.name)
+  elseif task.kind=='clear' then S.clear(task.surface,task.bounds)
+  elseif task.kind=='editor' then
+    local t=M.template(task.id);local area=t.area;local sf=db.collection_surface
+    local tasks={}
+    for x=math.floor(area.edit_bounds.left_top.x/32),math.floor((area.edit_bounds.right_bottom.x-1)/32) do
+      for y=math.floor(area.edit_bounds.left_top.y/32),math.floor((area.edit_bounds.right_bottom.y-1)/32) do
+        if not sf.is_chunk_generated{x,y} then tasks[#tasks+1]={kind='generate',surface=sf,position={x=x*32+16,y=y*32+16}} end
+      end
+    end
+    tasks[#tasks+1]={kind='clear',surface=sf,bounds=area.edit_bounds}
+    tile_tasks(tasks,sf,area.edit_bounds,'refined-concrete')
+    tasks[#tasks+1]={kind='editor_finish',id=t.id,own=task.own}
+    insert_tasks(tasks)
+  elseif task.kind=='editor_finish' then
+    job.in_task=true;job.prepared=true
+    M.render_editor(player,M.template(task.id),task.own)
+    job.in_task=nil;job.prepared=nil
+  elseif task.kind=='world' then
+    local tx=world_transaction(job)
+    if tx and not tx.planning and not tx.committed and not task.prime then
+      return plan_world_edit(player,task,job,db)
+    end
+    if not db.world_origin then return end
+    local robots=db.build_mode=='robots'
+    if not task.prime and not task.inspect then
+      local pending=RobotBuilder.work()
+      assert(robots or not (pending and (next(pending.scopes) or pending.robot_conflict)),
+        'Wait for existing robot work before reconciling this world in Instant build mode.')
+      job.build_mode=robots and 'robots' or 'instant'
+    end
+    M.neighbors()
+    local sf=db.world_surface
+    local before=tx and tx.planning and not task.inspect and tx.before_composition
+    local cache=before and before.cache or db.world_cell_cache_v2 or {}
+    local candidates={};local cells={};local plans={};local generations={}
+    local legacy_generations={}
+    local function clipped(snapshot,center,accept)
+      local data=S.copy(snapshot);data.entities={};data.tiles={}
+      local included={}
+      for _,entity in ipairs(snapshot.entities or {}) do
+        if accept({x=center.x+entity.position.x,y=center.y+entity.position.y}) then
+          data.entities[#data.entities+1]=entity
+          included[entity.entity_number]=true
+        end
+      end
+      data.wires={}
+      for _,wire in ipairs(snapshot.wires or {}) do
+        if included[wire[1]] and included[wire[3]] then data.wires[#data.wires+1]=wire end
+      end
+      for _,tile in ipairs(snapshot.tiles or {}) do
+        if accept({x=center.x+tile.position.x,y=center.y+tile.position.y}) then data.tiles[#data.tiles+1]=tile end
+      end
+      if #data.entities==0 and #data.tiles==0 then return nil end
+      return data
+    end
+    local function outside(pos)
+      for _,cell in ipairs(db.cells) do if S.inside(pos,cell.bounds) then return false end end
+      return true
+    end
+    local outer={};local regions={}
+    for _,cell in ipairs(db.cells) do
+      local parts={};local plan={};plans[cell.id]=plan
+      for _,ref in ipairs(cell.items) do
+        local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
+        local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
+        for _,layer in ipairs(layers) do
+          local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
+          local data=clipped(snapshot,center,function(pos)return S.inside(pos,cell.bounds) end)
+          if data then
+            parts[#parts+1]={ref=ref.id,snapshot=data,center=center}
+            plan[#plan+1]={kind='place',snapshot=snapshot,center=center,bounds=cell.bounds}
+          end
+        end
+      end
+      generations[cell.id]=parts
+      local signature=helpers.table_to_json(parts)
+      candidates[cell.id]=signature
+      if not before and not db.world_generations and not task.prime and not task.inspect then
+        legacy_generations[cell.id]=read_legacy_generation(cache[cell.id])
+      end
+      if cache[cell.id]~=signature and not same_parts(legacy_generations[cell.id],parts) then
+        cells[#cells+1]=cell
+      end
+      for _,layer in ipairs(cell_layers(cell)) do
+        local data=clipped(layer.snapshot,cell.center,outside)
+        if data then
+          outer[#outer+1]={snapshot=data,center=cell.center}
+          regions[#regions+1]=S.shift_bounds(S.bounds(data),cell.center)
+        end
+      end
+    end
+    local outer_signature=helpers.table_to_json(outer)
+    if task.inspect then
+      return {cache=candidates,generations=generations,outer_signature=outer_signature,outer=outer}
+    end
+    if task.prime then
+      db.world_cell_cache_v2=candidates;db.world_generations=generations
+      db.world_outer_signature=outer_signature;db.world_outer_regions=regions;db.world_outer_generation=outer
+      return
+    end
+    local previous_outer=before and before.outer_signature or db.world_outer_signature
+    local previous_outer_parts=before and before.outer or db.world_outer_generation or read_legacy_generation(previous_outer)
+    local outer_changed=outer_signature~=previous_outer and not same_parts(previous_outer_parts,outer)
+    db.last_rebuilt_cells=#cells
+    if #cells==0 and not outer_changed then
+      if tx and tx.planning then insert_tasks{{kind='world_slot_commit'}} end
+      return
+    end
+    if robots then
+      job.robot_active_scopes={}
+      for _,cell in ipairs(cells) do
+        job.robot_active_scopes[cell.id]=true
+        fold_robot_cell(cell,player)
+      end
+      if outer_changed then job.robot_active_scopes[0]=true end
+    end
+    M.scan_patches(cells)
+    local tasks={}
+    local incremental,shadow={},{}
+    if robots then
+      local function check_tiles(parts)
+        for _,part in ipairs(parts) do
+          assert(#(part.snapshot.tiles or {})==0,'Fabric robot mode cannot reconcile authored tiles yet.')
+        end
+      end
+      check_tiles(outer)
+      for _,cell in ipairs(cells) do check_tiles(generations[cell.id]) end
+    end
+    if outer_changed then
+      local additions,removed,settings=Builder.outer_changes(previous_outer_parts,outer)
+      if robots then
+        tasks[#tasks+1]={kind='robot_scope',cell=0,wanted=desired_robot_specs(outer,true),outer_settings=settings}
+      end
+      if next(removed) then tasks[#tasks+1]={kind='outer_removals',removed=removed} end
+      for _,part in ipairs(additions) do
+        tasks[#tasks+1]={kind='generate_region',surface=sf,bounds=S.shift_bounds(S.bounds(part.snapshot),part.center)}
+        tasks[#tasks+1]={kind='place',snapshot=part.snapshot,center=part.center,cell=0,additive=true}
+      end
+    end
+    for _,cell in ipairs(cells) do
+      local generations_before=before and before.generations or db.world_generations
+      local previous=generations_before and generations_before[cell.id] or legacy_generations[cell.id]
+      local pending=RobotBuilder.work()
+      local needs_robot_merge=robots and pending and pending.scopes[cell.id]
+      local additions=not needs_robot_merge and cell.observed and Builder.plan(previous,generations[cell.id])
+      if additions and not Builder.has_overlap(additions,cell) then
+        incremental[cell.id] = additions
+      elseif cell.baseline then
+        assert(cell.observed, 'Fabric has no ownership evidence for instance ' .. cell.id)
+        shadow[cell.id]=true
+      else
+        shadow[cell.id]=true
+        if not cache[cell.id] then tasks[#tasks+1]={kind='generate_region',surface=sf,bounds=cell.bounds} end
+        if not robots then
+          tasks[#tasks+1]={kind='world_fresh',cell=cell.id}
+          tile_tasks(tasks,sf,cell.bounds,'refined-concrete')
+        end
+      end
+      if tx and tx.planning then
+        tx.group_cells[cell.id]=true
+      else
+        initialize_groups(cell)
+      end
+    end
+    for _,cell in ipairs(cells) do
+      local additions = incremental[cell.id]
+      if additions then
+        if robots then tasks[#tasks+1]={kind='robot_scope',cell=cell.id,wanted=desired_robot_specs(generations[cell.id]),plan=additions} end
+        if next(additions.removals) or next(additions.removed_links) then
+          tasks[#tasks+1]={kind='incremental_remove',cell=cell.id,plan=additions}
+        end
+        for _,part in ipairs(additions.parts) do
+          tasks[#tasks+1]={kind='place',snapshot=part.snapshot,center=part.center,cell=cell.id,additive=true,ghosts=part.ghosts}
+        end
+      else
+        tasks[#tasks+1]={kind='world_shadow',cell=cell.id,placements=plans[cell.id]}
+      end
+    end
+    tasks[#tasks+1]={kind=robots and 'world_finish_robots' or 'world_finish_rails'}
+    for _,cell in ipairs(cells) do
+      local groups,owners
+      if robots then
+        local parts_by_ref={}
+        groups,owners={},{}
+        for _,part in ipairs(generations[cell.id]) do
+          local parts=parts_by_ref[part.ref] or {}
+          parts[#parts+1]=part
+          parts_by_ref[part.ref]=parts
+        end
+        for _,ref in ipairs(cell.items) do
+          local group={id=ref.id,neighbor=ref.neighbor,name=M.ref_name(ref),icon=ref.icon,parts=parts_by_ref[ref.id] or {}}
+          groups[#groups+1]=group
+          tasks[#tasks+1]={kind='group',cell=cell.id,ref=ref.id,accepted=group}
+          for _,part in ipairs(group.parts) do
+            for _,entity in ipairs(part.snapshot.entities) do
+              local key=Builder.plan_key(entity,part.center)
+              if not group.neighbor or not owners[key] then owners[key]=group.id end
+            end
+          end
+        end
+      else
+        for _,ref in ipairs(cell.items) do tasks[#tasks+1]={kind='group',cell=cell.id,ref=ref.id} end
+      end
+      tasks[#tasks+1]={kind='baseline',cell=cell.id,additions=incremental[cell.id],shadow=shadow[cell.id],
+        accepted_groups=groups,accepted_owners=owners}
+    end
+    tasks[#tasks+1]={kind='world_cache',cache=candidates,generations=generations,outer_signature=outer_signature,regions=regions,outer_generation=outer}
+    if tx and tx.planning then
+      tx.effects=tasks
+      local preparation={}
+      for _,step in ipairs(tasks) do
+        if step.kind=='world_shadow' then
+          preparation[#preparation+1]={kind=step.kind,cell=step.cell,placements=step.placements,prepare_only=true}
+        end
+      end
+      preparation[#preparation+1]={kind='world_slot_commit'}
+      insert_tasks(preparation)
+    else
+      insert_tasks(tasks)
+    end
+  elseif task.kind=='world_slot_commit' then
+    local tx=world_transaction(job)
+    local instant=tx.remove and db.sandbox==true and not db.attached and job.build_mode=='instant'
+    assert(instant or not tx.instant_retirement,'Finish the saved Instant retirement before changing build mode.')
+    if tx.instant_retirement then
+      InstantRetirement.deliver(tx.instant_retirement)
+      Builder.check_instant_observations(tx.instant_retirement,db.cells,player.force)
+    end
+    for _,cell in ipairs(db.cells) do
+      assert(tx.planned[cell.id],'The world layout changed while planning this edit.')
+    end
+    local prepared={}
+    for _,step in ipairs(tx.effects or {}) do
+      if step.kind=='world_shadow' then
+        for _,planned in ipairs(assert(tx.shadow_tasks[step.cell],'Slot composition is not ready.')) do
+          prepared[#prepared+1]=planned
+        end
+      else
+        prepared[#prepared+1]=step
+      end
+    end
+    if instant then
+      for _,step in ipairs(prepared) do
+        if step.kind=='place' or step.kind=='incremental_configure' or step.kind=='floor' then
+          -- This Remove exposes other authored content. Keep the ordinary
+          -- policy until placement can be proven before retiring old bodies.
+          instant=false
+          break
+        end
+      end
+      assert(instant or not tx.instant_retirement,'A saved retirement cannot add or configure bodies.')
+    end
+    local retirement=instant and (tx.instant_retirement or InstantRetirement.new(db.world_surface))
+    local captures={}
+    local final_tasks={}
+    for _,step in ipairs(prepared) do
+      if not (instant and (step.kind=='incremental_remove' or step.kind=='outer_removals')) then
+        final_tasks[#final_tasks+1]=step
+      end
+      if not tx.instant_retirement and (step.kind=='incremental_remove' or step.kind=='incremental_configure') then
+        local cell=db.cells[step.cell]
+        local robots=job.build_mode=='robots'
+        if not captures[step.cell] then
+          captures[step.cell]={S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,robots)}
+        end
+        local capture=captures[step.cell]
+        if step.kind=='incremental_remove' then
+          if instant then
+            local previous=db.world_generations and db.world_generations[cell.id]
+              or read_legacy_generation((db.world_cell_cache_v2 or {})[cell.id])
+            Builder.plan_instant_cell(retirement,cell,step.plan,capture[1],capture[2],capture[3],previous)
+          else
+            local work=robots and RobotBuilder.work()
+            local owns=work and function(entity) return RobotBuilder.owns_removal(work,entity) end
+            Builder.check_removals(cell,step.plan,capture[1],capture[2],capture[3],robots,owns)
+          end
+        else
+          Builder.check_configuration(cell,step.plan,capture[1],capture[2],capture[3],step.staging)
+        end
+      elseif step.kind=='outer_removals' and not tx.instant_retirement then
+        local receipts=db.world_outer_receipts or {}
+        local function would_transfer(_,entity) return outer_destination(db,entity) end
+        if instant then
+          retirement.outer_ids=retirement.outer_ids or {}
+          for _,id in ipairs(Builder.plan_instant_outer(retirement,receipts,step.removed,player.force,would_transfer)) do
+            retirement.outer_ids[#retirement.outer_ids+1]=id
+          end
+        else
+          Builder.check_outer_removals(receipts,step.removed,player.force,would_transfer,job.build_mode=='robots')
+        end
+      elseif step.kind=='place' and step.additive and job.build_mode=='robots' then
+        RobotBuilder.validate_snapshot(step.snapshot)
+      end
+    end
+    if instant then
+      tx.instant_retirement=retirement
+      Builder.execute_instant_retirement(retirement,player.force)
+      local receipts=db.world_outer_receipts or {}
+      for _,id in ipairs(retirement.outer_ids or {}) do
+        local entity=receipts[id]
+        local cell=entity and entity.valid and entity.force==player.force and Builder.world_key(entity)==id and outer_destination(db,entity)
+        if cell then
+          job.transferred_outer=job.transferred_outer or {}
+          job.transferred_outer[cell.id]=job.transferred_outer[cell.id] or {}
+          job.transferred_outer[cell.id][id]=entity
+        end
+        receipts[id]=nil
+      end
+    end
+    for _,cell in ipairs(db.cells) do
+      local planned=tx.planned[cell.id]
+      cell.items=planned.items
+      cell.neighbor_order_initialized=planned.neighbors
+      if tx.group_cells[cell.id] then initialize_groups(cell) end
+    end
+    db.next_ref,db.last_rebuilt_cells=tx.next_ref,tx.last_count
+    if tx.insert then M.record_usage(tx.insert.template_id) end
+    for index,id in pairs(tx.assignments or {}) do if tx.before[index]~=id then M.record_usage(id) end end
+    db.preview_cache={}
+    tx.committed=true
+    tx.instant_retirement=nil
+    tx.effects,tx.scratch,tx.planned,tx.shadow_tasks,tx.before_composition=nil,nil,nil,nil,nil
+    insert_tasks(final_tasks)
+  elseif task.kind=='world_cache' then
+    db.world_cell_cache_v2=task.cache;db.world_generations=task.generations
+    db.world_outer_signature=task.outer_signature;db.world_outer_regions=task.regions
+    db.world_outer_generation=task.outer_generation
+    db.world_outer_receipts=db.world_outer_receipts or {}
+    for id in pairs(job.robot_outer_removals or {}) do db.world_outer_receipts[id]=nil end
+    for id,entity in pairs(job.build_receipts and job.build_receipts[0] or {}) do db.world_outer_receipts[id]=entity end
+  elseif task.kind=='outer_removals' then
+    db.world_outer_receipts=db.world_outer_receipts or {}
+    local robots=job.build_mode=='robots'
+    local request=robots and function(id,entity)
+      RobotBuilder.request_removal(robot_work(job),id,entity,player.force,0)
+    end
+    local owns=robots and function(entity) return RobotBuilder.owns_removal(robot_work(job),entity) end
+    job.transferred_outer=job.transferred_outer or {}
+    Builder.remove_outer(db.world_outer_receipts,task.removed,player.force,
+      function(_,entity) return outer_destination(db,entity) end,
+      function(id,entity)
+        local cell=outer_destination(db,entity)
+        if cell then
+          local transfers=job.transferred_outer[cell.id] or {}
+          job.transferred_outer[cell.id]=transfers
+          transfers[id]=entity
+        end
+      end,request,owns)
+  elseif task.kind=='world_fresh' then
+    local cell=db.cells[task.cell]
+    local transfers=job.transferred_outer and job.transferred_outer[cell.id]
+    for _,entity in ipairs(db.world_surface.find_entities_filtered{area=cell.bounds}) do
+      if entity.valid and entity.type~='character' and S.inside(entity.position,cell.bounds)
+        and not Builder.transferred(entity,transfers)
+        and not (entity.type=='entity-ghost' and entity.force.name=='Fabric Preview'
+          and entity.tags and entity.tags.fabric_preview) then
+        error('Fabric cannot build instance '..cell.id..' on an occupied footprint.')
+      end
+    end
+  elseif task.kind=='world_settle_fresh' or task.kind=='outside_clear' then
+    error('This saved Fabric job contains a legacy world mutation. Load its pre-build backup to recover.')
+  elseif task.kind=='world_shadow' then
+    local cell=db.cells[task.cell]
+    local scratch=owned_scratch_surface('build_planning_surface','Fabric Builder Planning')
+    local tx=task.prepare_only and world_transaction(job)
+    if tx then tx.scratch[#tx.scratch+1]={surface=scratch,bounds=cell.bounds} end
+    generate(scratch,cell.bounds)
+    S.clear(scratch,cell.bounds)
+    floor(scratch,cell.bounds,'refined-concrete')
+    for _,placement in ipairs(task.placements) do
+      S.place(scratch,player.force,placement.snapshot,placement.center,cell.bounds)
+    end
+    S.settle(scratch,player.force)
+    local desired,_,staged=S.capture(scratch,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
+    if job.build_mode=='robots' then keep_boundary_signals(desired,cell,task.placements) end
+    local previous=cell.baseline or S.empty()
+    if job.build_mode=='robots' and #(previous.tiles or {})>0 then
+      previous=S.copy(previous);previous.tiles={}
+    end
+    local plan=Builder.plan({{snapshot=previous,center=cell.center}},{{snapshot=desired,center=cell.center}},staged)
+    assert(plan,'Fabric could not safely resolve the desired composition of instance '..cell.id)
+    job.shadow_plans=job.shadow_plans or {}
+    job.shadow_plans[cell.id]=plan
+    local tasks={}
+    if job.build_mode=='robots' then
+      tasks[#tasks+1]={kind='robot_scope',cell=cell.id,wanted=desired_robot_specs{{snapshot=desired,center=cell.center}},plan=plan,center=cell.center,staging=staged}
+    end
+    if next(plan.removals) or next(plan.removed_links) then
+      tasks[#tasks+1]={kind='incremental_remove',cell=cell.id,plan=plan}
+    end
+    if next(plan.settings) or #plan.tiles>0 then
+      tasks[#tasks+1]={kind='incremental_configure',cell=cell.id,plan=plan,staging=staged}
+    end
+    for _,part in ipairs(plan.parts) do
+      tasks[#tasks+1]={kind='place',snapshot=part.snapshot,center=part.center,cell=cell.id,additive=true,ghosts=part.ghosts}
+    end
+    tasks[#tasks+1]={kind='clear',surface=scratch,bounds=cell.bounds}
+    if tx then tx.shadow_tasks[cell.id]=tasks else insert_tasks(tasks) end
+  elseif task.kind=='incremental_remove' then
+    local cell=db.cells[task.cell]
+    local robots=job.build_mode=='robots'
+    local current,observed,sources=S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,robots)
+    local request=robots and function(id,entity) RobotBuilder.request_removal(robot_work(job),id,entity,player.force,task.cell) end
+    local owns=robots and function(entity) return RobotBuilder.owns_removal(robot_work(job),entity) end
+    Builder.remove(cell,task.plan,current,observed,sources,request,owns)
+  elseif task.kind=='incremental_configure' then
+    local cell=db.cells[task.cell]
+    local robots=job.build_mode=='robots'
+    assert(not robots or #task.plan.tiles==0,'Fabric robot mode cannot reconcile authored tiles yet.')
+    local current,observed,sources=S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,robots)
+    job.configured=job.configured or {}
+    job.configured[cell.id]=job.configured[cell.id] or {}
+    Builder.configure(cell,task.plan,current,observed,sources,task.staging,db.world_surface,job.configured[cell.id])
+  elseif task.kind=='robot_scope' then
+    local work=robot_work(job)
+    local cell=db.cells[task.cell]
+    local function configure_late_body(entry,latest)
+      if task.cell==0 and latest.part then
+        return configure_outer_body(db.world_surface,player.force,entry.body,entry.id,entry.spec,latest.spec,latest.part)
+      end
+      local source=task.staging and task.staging[latest.spec.entity_number]
+      if not cell or not source or not source.valid or source.type=='entity-ghost' then
+        return false,'The latest settings for '..entry.id..' could not be applied to its already built body.'
+      end
+      local function exact_payload()
+        local data,_,runtime_sources=S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,true)
+        for _,record in ipairs(data.entities) do
+          if runtime_sources[record.entity_number]==entry.body then return record end
+        end
+      end
+      local before=exact_payload()
+      if not before or D.signature(before)~=D.signature(entry.spec) then
+        return false,'The exact built body for '..entry.id..' changed before its settings could be updated.'
+      end
+      local ok,err=pcall(Builder.copy_settings,entry.body,source)
+      if not ok then return false,tostring(err) end
+      local after=exact_payload()
+      if not after or D.signature(after)~=D.signature(latest.spec) then
+        return false,'The engine did not confirm the latest settings for '..entry.id..'.'
+      end
+      return true
+    end
+    local respawn=RobotBuilder.reconcile_scope(work,task.cell,task.wanted,configure_late_body)
+    for _,change in ipairs(task.outer_settings or {}) do
+      local entity=(db.world_outer_receipts or {})[change.id]
+      if entity and entity.valid and entity.surface==db.world_surface and entity.force==player.force
+        and Builder.world_key(entity)==change.id and not work.robot_build.builds[change.id] then
+        local configured,reason,local_change=configure_outer_body(db.world_surface,player.force,
+          entity,change.id,change.before,change.after,change.part)
+        assert(configured or local_change,reason)
+      end
+    end
+    for id,removed in pairs(respawn) do
+      if cell and removed.unit then Builder.forget_mined_robot_unit(cell,removed.unit) end
+      local pending=false
+      for _,part in ipairs(task.plan and task.plan.parts or {}) do
+        for _,spec in ipairs(part.snapshot.entities) do
+          if Builder.plan_key(spec,part.center)==id then pending=true;break end
+        end
+        if pending then break end
+      end
+      if not pending then
+        local snapshot=S.empty()
+        snapshot.entities={removed.desired.spec}
+        local part={snapshot=snapshot,center=removed.desired.center,cell=task.cell}
+        if task.plan then
+          task.plan.parts[#task.plan.parts+1]=part
+          task.plan.count=task.plan.count+1
+        end
+        work.build_receipts[task.cell]=work.build_receipts[task.cell] or {}
+        RobotBuilder.request_build(work,db.world_surface,player.force,part,work.build_receipts[task.cell])
+      end
+    end
+  elseif task.kind=='place' and task.additive then
+    if job.build_mode~='robots' and not job.synchronous and not Builder.ready_to_place(db.world_surface,player.force,task) then
+      job.wait_reason='Charting Fabric build site'
+      return false
+    end
+    job.wait_reason=nil
+    job.build_receipts=job.build_receipts or {}
+    local receipts=job.build_receipts[task.cell] or (job.transferred_outer and job.transferred_outer[task.cell]) or {}
+    job.build_receipts[task.cell]=receipts
+    if job.build_mode=='robots' then
+      local work=robot_work(job)
+      work.build_receipts[task.cell]=work.build_receipts[task.cell] or {}
+      for id,entity in pairs(receipts) do work.build_receipts[task.cell][id]=entity end
+      RobotBuilder.request_build(work,db.world_surface,player.force,task,work.build_receipts[task.cell])
+    else
+      job.deferred_rails=job.deferred_rails or {}
+      Builder.place(db.world_surface,player.force,task,receipts,job.deferred_rails)
+    end
+  elseif task.kind=='world_finish_robots' then
+    local work=robot_work(job)
+    work.force_index=player.force.index
+    work.configured=work.configured or {}
+    local scopes={}
+    local next_task=job.index+1
+    while job.tasks[next_task] do
+      local step=job.tasks[next_task]
+      if step.kind~='group' and step.kind~='baseline' then break end
+      table.remove(job.tasks,next_task)
+      scopes[step.cell]=scopes[step.cell] or {tasks={},shadow_plans={},configured=work.configured,build_receipts=work.build_receipts,build_mode='robots'}
+      local scope=scopes[step.cell]
+      scope.tasks[#scope.tasks+1]=step
+      scope.shadow_plans[step.cell]=job.shadow_plans and job.shadow_plans[step.cell]
+      if step.kind=='baseline' then
+        scope.plan=step.additions or scope.shadow_plans[step.cell]
+        scope.owners=step.accepted_owners
+      end
+      if job.configured then work.configured[step.cell]=job.configured[step.cell] end
+    end
+    for id,scope in pairs(scopes) do work.scopes[id]=scope end
+    if job.robot_active_scopes and job.robot_active_scopes[0] then work.scopes[0]={tasks={}} end
+    if job.robot_build then
+      for _,entry in pairs(job.robot_build.builds) do
+        if entry.cell==0 then work.scopes[0]=work.scopes[0] or {tasks={}} end
+      end
+    end
+    if job.robot_build then
+      -- Pre-background saves did not store removal scope. Rebind exact
+      -- marked objects by their physically containing Fabric cell.
+      for _,entry in pairs(job.robot_build.removals) do
+        if not entry.cell then
+          if entry.entity.valid then
+            entry.position,entry.prototype,entry.quality=entry.entity.position,entry.entity.name,entry.entity.quality.name
+            for _,cell in ipairs(db.cells) do
+              if S.inside(entry.entity.position,cell.bounds) then entry.cell=cell.id;break end
+            end
+          end
+          entry.cell=entry.cell or 0
+          if entry.cell==0 then work.scopes[0]=work.scopes[0] or {tasks={}} end
+        end
+      end
+    end
+    RobotBuilder.await(work,true)
+  elseif task.kind=='world_finish_rails' then
+    Builder.settle_rails(job.deferred_rails,job.build_receipts)
+  elseif task.kind=='place' or task.kind=='settle' or task.kind=='rewire' then
+    error('This saved Fabric job contains a legacy world mutation. Load its pre-build backup to recover.')
+  elseif task.kind=='group' and task.accepted then
+    local cell=db.cells[task.cell]
+    local accepted=task.accepted
+    local group={name=accepted.name,icon=accepted.icon,entities={}}
+    cell.groups[accepted.id]=group
+    for _,part in ipairs(accepted.parts) do
+      for _,spec in ipairs(part.snapshot.entities) do
+        local entity=S.find(db.world_surface,spec,part.center)
+        if entity and entity.force==player.force and entity.quality.name==(spec.quality or 'normal') then
+          group.entities[#group.entities+1]=entity
+        end
+      end
+    end
+  elseif task.kind=='group' then
+    local cell=db.cells[task.cell];local ref
+    for _,r in ipairs(cell.items) do if r.id==task.ref then ref=r end end
+    if not ref then return end
+    local group=cell.groups[ref.id]
+    local layers=ref.neighbor and cell_layers(db.cells[ref.neighbor]) or M.layers(ref.template_id,nil,ref.slot_assignments)
+    local center=ref.neighbor and db.cells[ref.neighbor].center or cell.center
+    for _,layer in ipairs(layers) do
+      local snapshot=ref.neighbor and layer.snapshot or S.transform(layer.snapshot,ref)
+      for _,e in ipairs(snapshot.entities or {}) do
+        if S.inside({x=e.position.x+center.x,y=e.position.y+center.y},cell.bounds) then
+          local real=S.find(db.world_surface,e,center);if real then group.entities[#group.entities+1]=real end
+        end
+      end
+    end
+  elseif task.kind=='baseline' then
+    local cell=db.cells[task.cell]
+    M.update_instance_tag(player,cell)
+    local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
+    local additions=task.additions or (task.shadow and job.shadow_plans[cell.id])
+    if additions then
+      cell.baseline=cell.baseline or S.empty()
+      cell.observed=cell.observed or {}
+      cell.exact_baseline_bounds=true
+      Builder.confirm(cell,additions,current,observed,sources,job.build_receipts and job.build_receipts[cell.id] or {},
+        job.configured and job.configured[cell.id],job.build_mode=='robots')
+    else
+      cell.baseline, cell.observed = current, observed
+      cell.exact_baseline_bounds=true
+    end
+    cell.owners={}
+    for _,ref in ipairs(task.accepted_groups or cell.items) do
+      for _,entity in ipairs((cell.groups[ref.id] or {}).entities or {}) do
+        if entity.valid then local key=entity.name..'@'..(entity.position.x-cell.center.x)..','..(entity.position.y-cell.center.y);if not ref.neighbor or not cell.owners[key] then cell.owners[key]=ref.id end end
+      end
+    end
+    if not additions then
+      for _,ref in ipairs(cell.items) do M.apply_world_changes(cell,ref.patches or {}) end
+    end
+  end
+end
+local function reference_dependencies(template,references)
+  local versions={}
+  local function visit(id)
+    assert(id~=template.id,'A template cannot reference itself, even indirectly.')
+    if versions[id] then return end
+    local source=assert(M.template(id),'A referenced template is unavailable.')
+    versions[id]=source.version
+    for _,ref in ipairs(source.committed_refs or {}) do
+      if not ref.preview_only then
+        visit(ref.template_id)
+        for _,filler in pairs(ref.slot_assignments or {}) do visit(filler) end
+      end
+    end
+  end
+  for _,ref in ipairs(references) do
+    if not ref.preview_only then
+      visit(ref.template_id)
+      for _,filler in pairs(ref.slot_assignments or {}) do visit(filler) end
+    end
+  end
+  return versions
+end
+local rotation_only={
+  ['rail-signal']=true,['rail-chain-signal']=true,['train-stop']=true,
+}
+local function validate_mirrored_publication(target,own)
+  local function restricted(id,assignments,proposed,seen)
+    if seen[id] then return false end
+    seen[id]=true
+    local template=assert(M.template(id),'A referenced template is unavailable.')
+    local changed=proposed and template==target
+    local snapshot=changed and own or template.snapshot
+    for _,entity in ipairs(snapshot.entities or {}) do
+      local prototype=prototypes.entity[entity.name]
+      if rotation_only[prototype and prototype.type or entity.name] then
+        seen[id]=nil
+        return true
+      end
+    end
+    for _,ref in ipairs(changed and template.children or template.committed_refs or {}) do
+      if not ref.preview_only and restricted(ref.template_id,ref.slot_assignments,proposed,seen) then
+        seen[id]=nil
+        return true
+      end
+    end
+    for _,slot in pairs(assignments or {}) do
+      if restricted(slot,nil,proposed,seen) then
+        seen[id]=nil
+        return true
+      end
+    end
+    seen[id]=nil
+    return false
+  end
+  local function validate(references,new_draft)
+    for _,ref in ipairs(references) do
+      if ref.template_id and not ref.preview_only and (ref.flip_horizontal or ref.flip_vertical)
+        and restricted(ref.template_id,ref.slot_assignments,true,{}) then
+        local inherited=not new_draft and restricted(ref.template_id,ref.slot_assignments,false,{})
+        assert(inherited,'A mirrored placement would contain a rail signal or train stop. Change that reference to rotation-only before publishing.')
+      end
+    end
+  end
+  validate(target.children,true)
+  for _,other in ipairs(M.catalog()) do
+    if other~=target then validate(other.committed_refs or {},false) end
+  end
+  for _,cell in ipairs(M.store().cells) do validate(cell.items,false) end
+end
+function M.has_version(t,version) return Versions.contains(t,version) end
+function M.version_numbers(t) return Versions.list(t) end
+function M.commit(player,t,own_override,library_source)
+  local own=own_override or M.capture(t)
+  local db=M.store()
+  if db.build_mode=='robots' then
+    local deployed=false
+    for _,cell in ipairs(db.cells) do
+      for _,ref in ipairs(cell.items) do
+        if ref.template_id and M.depends(ref.template_id,t.id) then deployed=true end
+        for _,filler in pairs(ref.slot_assignments or {}) do
+          if M.depends(filler,t.id) then deployed=true end
+        end
+      end
+    end
+    if deployed then RobotBuilder.validate_snapshot(own) end
+  end
+  local previous=Versions.initialize(t,reference_dependencies(t,t.committed_refs))
+  local dependencies=reference_dependencies(t,t.children)
+  validate_mirrored_publication(t,own)
+  local baseline=not own_override and t.area and t.area.baseline or M.signature(t.snapshot)
+  local unchanged=M.signature(own)==baseline and ref_signature(t.children)==ref_signature(t.committed_refs)
+      and stable(previous.slot_definitions)==stable(t.slot_definitions or {})
+      and previous.slot_eligible==(t.slot_eligible or false) and stable(previous.slot_anchor)==stable(t.slot_anchor)
+  local drafts={}
+  if not unchanged then
+    for _,other in ipairs(M.catalog()) do if other~=t and other.area and M.depends(other.id,t.id) then drafts[other.id]=M.capture(other) end end
+  end
+  local published_version=unchanged and t.version or t.version+1
+  if library_source then
+    BlueprintRecords.accept(t,own,library_source.record,library_source.binding,t.children,published_version,M.signature)
+  else
+    BlueprintRecords.write(t,own,t.children,published_version,M.signature)
+  end
+  if unchanged then
+    t.draft_dirty=false;t.edit_version=t.version
+    return t.version
+  end
+  M.store().preview_cache={}
+  Versions.publish(t,own,t.children,dependencies)
+  M.render_editor(player,t)
+  for _,other in ipairs(M.catalog()) do
+    if drafts[other.id] then M.render_editor(player,other,drafts[other.id])
+    elseif other.area and other.origin_id==t.id then M.underlay(player,other) end
+  end
+  M.rebuild_world(player)
+  return t.version
+end
+function M.prepare_blueprint_binding(title)
+  return BlueprintRecords.prepare(title)
+end
+function M.bind_blueprint(player,t,title,expected_export)
+  assert(not M.check_dirty(t),'Commit or discard the local draft before binding a Game blueprint.')
+  local own,record,binding=BlueprintRecords.bind(t,title,expected_export,M.signature)
+  return M.commit(player,t,own,{record=record,binding=binding})
+end
+function M.refresh_blueprint(player,t)
+  assert(not M.check_dirty(t),'Commit or discard the local draft before refreshing the Game blueprint.')
+  local own,record,binding=BlueprintRecords.refresh(t)
+  return M.commit(player,t,own,{record=record,binding=binding})
+end
+function M.checkout(player,t,version)
+  if version==t.version then return M.discard(player,t) end
+  local saved=assert(Versions.get(t,version),'Unknown template version')
+  reference_dependencies(t,saved.references)
+  M.ensure_area(player,t)
+  t.children=saved.references;t.edit_version=version;t.draft_dirty=true
+  M.render_editor(player,t,saved.snapshot)
+end
+function M.discard(player,t)
+  t.children=S.copy(t.committed_refs);t.edit_version=t.version;t.draft_dirty=false;M.render_editor(player,t)
+end
+function M.usage_counts()
+  local db=M.store()
+  if not db.usage_counts then
+    db.usage_counts={}
+    local defaults={['Universal request']=5,['Bay spine']=4,['Trash sender']=3,['Bayspine Requester']=2,['Bayspine Provider']=1}
+    for _,t in ipairs(M.catalog()) do if defaults[t.name] then db.usage_counts[t.id]=defaults[t.name] end end
+  end
+  return db.usage_counts
+end
+function M.record_usage(id)
+  local counts=M.usage_counts();counts[id]=(counts[id] or 0)+1
+end
+function M.validate_build_template(template_id,assignments)
+  if M.store().build_mode~='robots' then return end
+  for _,layer in ipairs(M.layers(template_id,nil,assignments)) do RobotBuilder.validate_snapshot(layer.snapshot) end
+end
+
+function M.add_reference(player,state,template_id,position,transform)
+  local db=M.store();local source=assert(M.template(template_id))
+  local target=state.workspace=='collection' and state.parent_template or state.camera_area
+  assert(target,'Move the camera into an instance or template first.')
+  if state.workspace=='collection' then
+    assert(not M.depends(template_id,target.id),'This reference would create a template cycle.')
+  else
+    M.validate_build_template(template_id)
+  end
+  local center=state.workspace=='collection' and target.area.center or target.center
+  local ref=prepare_ref{id=db.next_ref,template_id=template_id,x=position.x-center.x,y=position.y-center.y,
+    preview_only=state.workspace=='collection' and state.placement and state.placement.preview_only or false,
+    direction=transform and transform.direction or 0,flip_horizontal=transform and transform.flip_horizontal or false,flip_vertical=transform and transform.flip_vertical or false}
+  local index;local preceding=0;for _,item in ipairs(state.placement and state.placement.order or {}) do if item.placement_draft then index=preceding+1;break end;preceding=preceding+(item.neighbor_group and #(item.members or {}) or 1) end
+  if state.workspace~='collection' and db.build_mode=='robots' then
+    local job=assert(storage.fabric_job,'Add instance templates through the Fabric command queue.')
+    assert(not world_transaction(job),'A world edit is already active.')
+    job.world_transaction={cell=target.id,insert=ref,index=index,group_cells={},scratch={},shadow_tasks={}}
+    M.rebuild_world(player)
+    return ref
+  end
+  db.next_ref=db.next_ref+1;M.record_usage(template_id)
+  if state.workspace=='collection' then
+    local own=M.capture(target);table.insert(target.children,math.min(index or (#target.children+1),#target.children+1),ref);target.draft_dirty=true
+    M.render_editor(player,target,own)
+  else table.insert(target.items,math.min(index or (#target.items+1),#target.items+1),ref);M.rebuild_world(player) end
+  return ref
+end
+function M.remove_reference(player,state,id)
+  local target=state.workspace=='collection' and state.parent_template or state.camera_area
+  if not target then return end
+  local list=state.workspace=='collection' and target.children or target.items
+  for index,ref in ipairs(list) do
+    if ref.id==id and not ref.neighbor and not ref.origin then
+      if state.workspace=='collection' then
+        local own=M.capture(target)
+        table.remove(list,index)
+        target.draft_dirty=true
+        M.render_editor(player,target,own)
+      else
+        local job=assert(storage.fabric_job,'Remove instance templates through the Fabric command queue.')
+        assert(not world_transaction(job),'A world edit is already active.')
+        job.world_transaction={cell=target.id,ref=id,remove=true,group_cells={},scratch={},shadow_tasks={}}
+        M.rebuild_world(player)
+      end
+      return
+    end
+  end
+end
+function M.reorder(player,state,id,index)
+  local target=state.workspace=='collection' and state.parent_template or state.camera_area
+  if not target then return end
+  local list=state.workspace=='collection' and target.children or target.items
+  local found
+  for i,ref in ipairs(list) do if ref.id==id then found=i;break end end
+  if not found or found==index then return end
+  local own=state.workspace=='collection' and M.capture(target)
+  for i,ref in ipairs(list) do if ref.id==id then table.remove(list,i);table.insert(list,math.max(1,math.min(#list+1,index)),ref);break end end
+  if own then target.draft_dirty=true;M.render_editor(player,target,own) else M.rebuild_world(player) end
+end
+function M.apply_order(player,state,order)
+  local target=state.workspace=='collection' and state.parent_template or state.camera_area
+  if not target then return end
+  local list=state.workspace=='collection' and target.children or target.items
+  local own=state.workspace=='collection' and M.capture(target)
+  local by_id={};for _,ref in ipairs(list) do by_id[ref.id]=ref end
+  local sorted={};for _,ref in ipairs(order) do
+    if ref.neighbor_group then
+      for _,actual in ipairs(list) do if actual.neighbor and by_id[actual.id] then sorted[#sorted+1]=actual;by_id[actual.id]=nil end end
+    elseif by_id[ref.id] then sorted[#sorted+1]=by_id[ref.id];by_id[ref.id]=nil end
+  end
+  for _,ref in ipairs(list) do if by_id[ref.id] then sorted[#sorted+1]=ref end end
+  if own then target.children=sorted;target.draft_dirty=true;M.render_editor(player,target,own)
+  else target.items=sorted;M.rebuild_world(player) end
+end
+function M.create(player,options)
+  local db=M.store();local origin=options.origin_id and M.template(options.origin_id)
+  assert(not origin or origin.is_origin,'Choose an Origin Template.')
+  local w=origin and origin.width or options.width or 160
+  local h=origin and origin.height or options.height or 160
+  local padding=options.padding or 32
+  assert(w>=16 and w<=512 and h>=16 and h<=512 and w%2==0 and h%2==0,'Dimensions must be even numbers between 16 and 512.')
+  assert(padding>=0 and padding<=256 and padding%2==0,'Padding must be an even number between 0 and 256.')
+  local id=db.next_template_id or 1
+  for existing in pairs(db.templates) do id=math.max(id,existing+1) end
+  db.next_template_id=id+1
+  local t={id=id,name=options.name,icon=options.icon or 'item/blueprint',category=options.category or 'Other',
+    is_template=true,is_origin=options.is_origin or false,origin_id=options.origin_id,width=w,height=h,padding=padding,
+    snapshot=S.empty(),children={},committed_refs={},version=1,edit_version=1,show_underlay=true}
+  db.templates[id]=t;db.order[#db.order+1]=id
+  Slots.configure(t,options.slot_count or 0,options.slot_eligible)
+  M.ensure_area(player,t);return t
+end
+function M.assign_slot(player,state,ref_id,index,id)
+  local target=state.parent_template or state.camera_area
+  for _,ref in ipairs(state.parent_template and target.children or target.items) do if ref.id==ref_id then
+    local assignments=S.copy(ref.slot_assignments or {});assignments[index]=id~=0 and id or nil
+    return M.assign_slots(player,state,ref_id,assignments)
+  end end
+end
+function M.assign_slots(player,state,ref_id,assignments)
+  local target=state.parent_template or state.camera_area;assert(target,'Choose an instance or template.')
+  local list=state.parent_template and target.children or target.items
+  local ref;for _,entry in ipairs(list) do if entry.id==ref_id then ref=entry end end
+  assert(ref and ref.template_id,'Missing host reference')
+  if helpers.table_to_json(ref.slot_assignments or {})==helpers.table_to_json(assignments) then return end
+  local host=M.template(ref.template_id)
+  for index,id in pairs(assignments) do
+    assert(Slots.compatible(host,(host.slot_definitions or {})[index],M.template(id)),'This template cannot fill this slot.')
+    if state.parent_template then assert(not M.depends(id,target.id),'This assignment would create a cycle.') end
+  end
+  if not state.parent_template then
+    local job=assert(storage.fabric_job,'Apply instance slots through the Fabric command queue.')
+    assert(not world_transaction(job),'A world edit is already active.')
+    job.world_transaction={
+      cell=target.id,ref=ref.id,before=S.copy(ref.slot_assignments or {}),assignments=S.copy(assignments),
+      group_cells={},scratch={},shadow_tasks={},
+    }
+    return M.rebuild_world(player)
+  end
+  local own=M.capture(target)
+  for index,id in pairs(assignments) do
+    if not ref.slot_assignments or ref.slot_assignments[index]~=id then M.record_usage(id) end
+  end
+  ref.slot_assignments=S.copy(assignments)
+  M.store().preview_cache={}
+  target.draft_dirty=true
+  M.render_editor(player,target,own)
+end
+function M.update_instance_tag(player,cell)
+  cell.icon=cell.icon or 'item/blueprint'
+  local kind,name=cell.icon:match('^([^/]+)/(.+)$')
+  local icon={type=kind=='virtual-signal' and 'virtual' or kind,name=name}
+  if cell.chart_tag and cell.chart_tag.valid then cell.chart_tag.icon=icon;cell.chart_tag.text=cell.name
+  else player.force.chart(M.store().world_surface,cell.bounds);cell.chart_tag=player.force.add_chart_tag(M.store().world_surface,{position=cell.center,text=cell.name,icon=icon}) end
+end
+function M.create_instance(player,position)
+  local db=M.store();local w,h=db.world_width,db.world_height
+  local center={x=math.floor((position.x+w/2)/w)*w,y=math.floor((position.y+h/2)/h)*h}
+  for _,cell in ipairs(db.cells) do if cell.center.x==center.x and cell.center.y==center.y then return cell end end
+  M.validate_build_template(db.world_origin)
+  local id=#db.cells+1;local bounds=box(center,w,h)
+  local cell={id=id,name='Instance '..id,center=center,bounds=bounds,left_top=bounds.left_top,right_bottom=bounds.right_bottom,items={},groups={}}
+  cell.items[1]=prepare_ref{id=db.next_ref,template_id=db.world_origin,origin=true,x=0,y=0};db.next_ref=db.next_ref+1
+  db.cells[id]=cell
+  cell.border=rendering.draw_rectangle{surface=db.world_surface,left_top=bounds.left_top,right_bottom=bounds.right_bottom,color={.2,.9,1},width=2}
+  M.rebuild_world(player);return cell
+end
+function M.refresh_metadata(player,t)
+  M.store().preview_cache={};M.store().slot_revision=(M.store().slot_revision or 0)+1
+  for _,other in ipairs(M.catalog()) do
+    if other.area and M.depends(other.id,t.id) then local own=M.capture(other);M.render_editor(player,other,own) end
+  end
+  M.rebuild_world(player)
+end
+function M.configure_world(player,id)
+  local db=M.store();local origin=assert(M.template(id));assert(origin.is_origin,'Select an Origin Template.')
+  if db.world_width then assert(origin.width==db.world_width and origin.height==db.world_height,'World dimensions are fixed. Choose an origin with the same dimensions.') end
+  db.world_origin=id;db.world_width=origin.width;db.world_height=origin.height
+  if #db.cells==0 and db.build_mode=='robots' then return end
+  if #db.cells==0 then
+    local names={'Amber Voyager','Starlit Weaver','Copper Horizon','Silent Pioneer'}
+    for i=1,4 do
+      local center={x=((i-1)%2)*origin.width,y=math.floor((i-1)/2)*origin.height}
+      local c={id=i,name=names[i],center=center,items={},groups={},bounds=box(center,origin.width,origin.height)}
+      c.left_top=c.bounds.left_top;c.right_bottom=c.bounds.right_bottom
+      db.cells[i]=c;generate(db.world_surface,c.bounds)
+      c.border=rendering.draw_rectangle{surface=db.world_surface,left_top=c.left_top,right_bottom=c.right_bottom,color={0.5,0.5,0.5},width=2}
+    end
+    local defaults={{3,4,5,8},{3,7,8},{10},{12,13}}
+    for i,ids in ipairs(defaults) do for _,template_id in ipairs(ids) do
+      db.cells[i].items[#db.cells[i].items+1]=prepare_ref{id=db.next_ref,template_id=template_id,x=0,y=0};db.next_ref=db.next_ref+1
+    end end
+  end
+  for _,cell in ipairs(db.cells) do
+    local origin_ref
+    for _,ref in ipairs(cell.items) do if ref.origin then origin_ref=ref end end
+    if origin_ref then origin_ref.template_id=id or origin.id;prepare_ref(origin_ref)
+    else table.insert(cell.items,1,prepare_ref{id=db.next_ref,template_id=origin.id,origin=true,x=0,y=0});db.next_ref=db.next_ref+1 end
+  end
+  M.rebuild_world(player)
+end
+function M.upgrade_layout(player)
+  local db=M.store();local drafts={};local selected
+  local current={}
+  for _,cell in ipairs(db.cells) do current[cell.id]=S.capture(db.world_surface,player.force,cell.bounds,cell.center) end
+  for _,t in ipairs(M.catalog()) do
+    local b=S.bounds(t.snapshot)
+    if t.source_version then t.padding=math.max(16,math.ceil(math.max(0,-t.width/2-b.left_top.x,-t.height/2-b.left_top.y,b.right_bottom.x-t.width/2,b.right_bottom.y-t.height/2)/2)*2) end
+    if t.area then
+      local own=M.capture(t);drafts[t.id]={own=own,dirty=t.draft_dirty}
+      if player.surface==db.collection_surface and S.inside(player.position,t.area.edit_bounds) then selected=t end
+      G.clear(t.area.underlay)
+      if t.area.border.valid then t.area.border.destroy() end
+      if t.area.padding_border.valid then t.area.padding_border.destroy() end
+      S.clear(db.collection_surface,t.area.edit_bounds);floor(db.collection_surface,t.area.edit_bounds,'out-of-map');t.area=nil
+    end
+  end
+  for _,t in ipairs(M.catalog()) do
+    M.ensure_area(player,t)
+    local draft=drafts[t.id];if draft then M.render_editor(player,t,draft.own);t.draft_dirty=draft.dirty end
+  end
+  if selected then player.teleport(selected.area.center,db.collection_surface) end
+  for _,cell in ipairs(db.cells) do
+    local found=false;for _,ref in ipairs(cell.items) do if ref.origin then found=true end end
+    if not found then table.insert(cell.items,1,prepare_ref{id=db.next_ref,template_id=db.world_origin,origin=true,x=0,y=0});db.next_ref=db.next_ref+1 end
+  end
+  db.layout_revision=2
+  for _,cell in ipairs(db.cells) do cell.baseline=nil end
+  M.rebuild_world(player)
+  for _,cell in ipairs(db.cells) do M.apply_world_changes(cell,D.compare(cell.baseline,current[cell.id])) end
+  M.scan_patches()
+end
+function M.ensure(player)
+  if storage.fabric_snapshot and storage.fabric_snapshot.ready then
+    local db=storage.fabric_snapshot
+    if not db.build_mode and not script.active_mods['fabric-ui-test-driver'] then db.build_mode='robots' end
+    if db.build_mode~='robots' then
+      if db.placement_revision~=4 then M.rebuild_world(player);db.placement_revision=4 end
+      if db.layout_revision~=2 then M.upgrade_layout(player) end
+    end
+    Slots.seed();return db
+  end
+  for _,name in ipairs({'cybersyn2-combinator','ghost-scanner-ia','elevated-straight-rail','turbo-transport-belt'}) do
+    assert(prototypes.entity[name],'Restart using play.sh to load the real library dependencies: '..name)
+  end
+  local mode=script.active_mods['fabric-ui-test-driver'] and 'instant' or 'robots'
+  local db={schema=1,build_mode=mode,templates={},order={},cells={},next_ref=1,categories={'Base Grid','Requester','Provider','Trash','Gleba','Other'}}
+  storage.fabric_snapshot=db
+  db.collection_surface=surface('Fabric Templates');db.collection_surface.always_day=true
+  db.world_surface=surface('Fabric World');db.world_surface.always_day=true
+  for _,seed in ipairs(seeds) do
+    local snapshot=S.transform(S.decode(seed.bp),{x=-80,y=-80})
+    local b=S.bounds(snapshot)
+    local padding=math.ceil(math.max(16,-80-b.left_top.x,-80-b.left_top.y,b.right_bottom.x-80,b.right_bottom.y-80)/2)*2
+    local t={id=seed.id,name=seed.name,source_label=seed.source_label,source_version=seed.source_version,
+      icon=seed.icon,category=seed.category,is_template=true,is_origin=seed.id==1,origin_id=seed.id~=1 and 1 or nil,
+      width=160,height=160,padding=math.max(16,padding),snapshot=snapshot,children={},committed_refs={},
+      version=seed.source_version,edit_version=seed.source_version,slots=S.copy(seed.slots),description=seed.description,show_underlay=true}
+    db.templates[t.id]=t;db.order[#db.order+1]=t.id
+  end
+  -- The old mod's uses: declarations were live nested references, not copied content.
+  for _,t in ipairs(M.catalog()) do
+    local uses=t.description:match('uses:%s*([^\n]+)')
+    if uses then
+      for name,x,y in uses:gmatch('([^;]+)%s*=%s*([%-%.%d]+),%s*([%-%.%d]+)') do
+        name=name:match('^%s*(.-)%s*$')
+        for _,source in ipairs(M.catalog()) do if source.source_label==name then
+          t.children[#t.children+1]=prepare_ref{id=db.next_ref,template_id=source.id,x=tonumber(x),y=tonumber(y)};db.next_ref=db.next_ref+1;break
+        end end
+      end
+      t.committed_refs=S.copy(t.children)
+    end
+  end
+  Slots.seed()
+  M.configure_world(player,1)
+  db.placement_revision=4;db.ready=true;db.layout_revision=2;db.neighbor_ui_revision=1
+  for _,t in ipairs(M.catalog()) do M.ensure_area(player,t) end
+  return db
+end
+function M.on_chunk(surface,bounds)
+  local db=M.store();if not db then return end
+  if surface==db.world_surface then
+    if db.attached or db.build_mode=='robots' then return end
+    floor(surface,bounds,'grass-1')
+    for _,cell in ipairs(db.cells) do if S.intersects(cell.bounds,bounds) then
+      local a=cell.bounds
+      floor(surface,{left_top={x=math.max(a.left_top.x,bounds.left_top.x),y=math.max(a.left_top.y,bounds.left_top.y)},right_bottom={x=math.min(a.right_bottom.x,bounds.right_bottom.x),y=math.min(a.right_bottom.y,bounds.right_bottom.y)}},'refined-concrete')
+    end end
+    return
+  end
+  if surface~=db.collection_surface then return end
+  floor(surface,bounds,'out-of-map')
+  for _,t in ipairs(M.catalog()) do
+    if t.area and S.intersects(t.area.edit_bounds,bounds) then
+      local a=t.area.edit_bounds
+      floor(surface,{left_top={x=math.max(a.left_top.x,bounds.left_top.x),y=math.max(a.left_top.y,bounds.left_top.y)},
+        right_bottom={x=math.min(a.right_bottom.x,bounds.right_bottom.x),y=math.min(a.right_bottom.y,bounds.right_bottom.y)}},'refined-concrete')
+    end
+  end
+end
+M.box=box
+function M.robot_progress(limit,cell,offset)
+  local work=RobotBuilder.work()
+  local progress=work and work.robot_progress or {construction_pending=0,deconstruction_pending=0,
+    construction_completed=0,deconstruction_completed=0,obstructed=0}
+  local result=S.copy(progress)
+  result.error=work and work.robot_conflict
+  result.wait_reason=work and work.wait_reason
+  if work and not result.error then
+    for _,scope in pairs(work.scopes) do
+      if scope.error then result.error=scope.error;break end
+    end
+  end
+  local detail=RobotBuilder.status(work,limit,cell,offset)
+  result.by_state,result.requests,result.recent=detail.by_state,detail.requests,detail.recent
+  result.request_total,result.offset=detail.request_total,detail.offset
+  return result
+end
+
+local function robot_tick()
+  RobotBuilder.tick()
+  local work=RobotBuilder.work()
+  if not work or game.tick%15~=0 then return end
+  local requests=work.robot_build
+  local db=M.store()
+  local force_index=work.force_index or (requests and requests.force) or db.force_index or game.forces.player.index
+  local force=force_index and game.forces[force_index]
+  if not force then return end
+  local context={force=force}
+  local ok,err=pcall(RobotBuilder.await,work,true)
+  if not ok then work.robot_conflict=tostring(err);return end
+  local foreground=storage.fabric_job
+  local active=foreground and foreground.robot_active_scopes or {}
+  for id,scope in pairs(work.scopes) do
+    if not active[id] and not scope.error and RobotBuilder.snapshot_ready(work,id) then
+      local finalized,message=pcall(function()
+        if id==0 then
+          db.world_outer_receipts=db.world_outer_receipts or {}
+          for _,entry in pairs(requests and requests.removals or {}) do
+            if entry.cell==0 then db.world_outer_receipts[entry.id]=nil end
+          end
+          for key,body in pairs(work.build_receipts[0] or {}) do db.world_outer_receipts[key]=body end
+        else
+          for _,task in ipairs(scope.tasks) do M.run_task(context,task,scope) end
+        end
+      end)
+      if finalized then
+        RobotBuilder.retire_scope(work,id)
+        work.scopes[id]=nil
+        work.build_receipts[id]=nil
+      else
+        scope.error=tostring(message)
+        work.robot_conflict=scope.error
+        log('[Fabric robot confirmation] '..scope.error)
+      end
+    end
+  end
+end
+
+function M.register_robot_events(events) RobotBuilder.register(events,robot_tick) end
+function M.has_robot_work()
+  local work=RobotBuilder.work()
+  return work~=nil and next(work.scopes)~=nil
+end
+function M.retry_background_construction(cell)
+  local work=RobotBuilder.work()
+  return work and RobotBuilder.retry(work,cell) or 0
+end
+function M.retry_robot_requests(job)
+  local work=RobotBuilder.work()
+  if work then
+    RobotBuilder.retry(work)
+    for _,scope in pairs(work.scopes) do scope.error=nil end
+  end
+  if job then RobotBuilder.retry(job) end
+end
+Slots.bind(M)
+return M

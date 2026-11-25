@@ -1,0 +1,535 @@
+-- Requests are kept in the saved Builder job. Only native, material-consuming
+-- construction and mining callbacks can satisfy them.
+local S=require('__fabric-ui-playground__/snapshots')
+local Builder=require('__fabric-ui-playground__/builder')
+local D=require('__fabric-ui-playground__/diff')
+local M={}
+local token_tag='fabric_robot_request'
+M.token_tag=token_tag
+
+local function state(job)
+  job.robot_build=job.robot_build or {builds={},removals={},ghost_units={},robot_orders={},players={}}
+  return job.robot_build
+end
+
+function M.work(create)
+  local db=storage.fabric_snapshot
+  if not db then return nil end
+  if create and not db.robot_work then
+    db.robot_work={build_receipts={},scopes={}}
+  end
+  return db.robot_work
+end
+
+local function evidence(entry,state_name,unit)
+  return {
+    tick=game.tick,cell=entry.cell,surface=entry.surface,force=entry.force,key=entry.id,
+    prototype=entry.prototype or (entry.spec and entry.spec.name),
+    quality=entry.quality or (entry.spec and entry.spec.quality) or 'normal',
+    position=S.copy(entry.position),state=state_name,unit=unit,
+    issued_tick=entry.issued_tick,order=entry.token or entry.unit,
+  }
+end
+
+local function remember(work,entry,state_name,unit)
+  if not work.scopes then return end
+  work.recent=work.recent or {}
+  work.recent[#work.recent+1]=evidence(entry,state_name,unit)
+  if #work.recent>80 then table.remove(work.recent,1) end
+end
+
+local function active()
+  local work=M.work()
+  if work and work.robot_build then return work.robot_build,work end
+  local job=storage.fabric_job
+  return job and job.robot_build,job
+end
+
+local function slot(snapshot,force,surface,entry)
+  local position=entry.position
+  for _,entity in ipairs(surface.find_entities_filtered{position=position,radius=0.05}) do
+    if entity.valid and Builder.world_key(entity)==entry.id
+      and not (entity.type=='entity-ghost' and entity.tags and entity.tags.fabric_preview) then
+      return false,'foreign_occupant'
+    end
+  end
+  local one=S.empty()
+  one.entities={S.copy(snapshot)}
+  one.entities[1].entity_number=1
+  for _,ghost in ipairs(S.request_ghosts(surface,force,one,entry.center)) do
+    if ghost.valid and ghost.type=='entity-ghost' and ghost.force==force and Builder.world_key(ghost)==entry.id then
+      return ghost
+    end
+  end
+  return false,'obstructed'
+end
+
+local function order_build(requests,entry)
+  local surface,force=game.surfaces[entry.surface],game.forces[entry.force]
+  if not surface or not force then return end
+  local x,y=math.floor(entry.position.x/32),math.floor(entry.position.y/32)
+  local chunk={x,y}
+  -- Dedicated servers can leave force chart requests queued with no connected
+  -- players. Blueprint ghosts can be requested once terrain actually exists.
+  if not surface.is_chunk_generated(chunk) then
+    surface.request_to_generate_chunks(entry.position,0)
+    entry.status='awaiting_chart'
+    return
+  end
+  local ghost,reason=slot(entry.spec,force,surface,entry)
+  if not ghost then entry.status=reason;return end
+  storage.fabric_robot_nonce=(storage.fabric_robot_nonce or 0)+1
+  local tags=ghost.tags or {}
+  tags[token_tag]=storage.fabric_robot_nonce
+  ghost.tags=tags
+  entry.ghost,entry.unit,entry.token=ghost,ghost.unit_number,tags[token_tag]
+  entry.status,entry.issued_tick='requested_ghost',game.tick
+  requests.ghost_units[entry.unit]=entry
+end
+
+function M.validate_snapshot(snapshot)
+  assert(#(snapshot.tiles or {})==0,'Robot build cannot place authored tiles yet.')
+  for _,spec in ipairs(snapshot.entities or {}) do
+    local links=spec.tags and spec.tags['@e']
+    for _,targets in pairs(links or {}) do
+      assert(type(targets)=='table' and not next(targets),
+        'Robot build cannot yet preserve linked Things entries in this template.')
+    end
+  end
+end
+
+function M.request_build(job,surface,force,part,receipts)
+  M.validate_snapshot(part.snapshot)
+  local requests=state(job)
+  requests.surface,requests.force=surface.index,force.index
+  for _,spec in ipairs(part.snapshot.entities or {}) do
+    local id=Builder.plan_key(spec,part.center)
+    local prior=receipts[id]
+    if not (prior and prior.valid and prior.force==force and Builder.world_key(prior)==id) and not requests.builds[id] then
+      local entry={id=id,spec=spec,center=part.center,cell=part.cell,force=force.index,surface=surface.index,
+        position={x=spec.position.x+part.center.x,y=spec.position.y+part.center.y}}
+      requests.builds[id]=entry
+      order_build(requests,entry)
+    end
+  end
+end
+
+function M.owns_removal(job,entity)
+  local requests=job.robot_build
+  local entry=requests and requests.removals[entity.unit_number]
+  return entry and entry.entity==entity and entry.mark_owned~=false
+end
+
+function M.request_removal(job,id,entity,force,cell)
+  local requests=state(job)
+  requests.surface,requests.force=entity.surface.index,force.index
+  local unit=assert(entity.unit_number,'Fabric cannot safely request deconstruction without an exact runtime unit.')
+  local existing=requests.removals[unit]
+  if existing and existing.mark_owned~=false then return end
+  assert(not entity.to_be_deconstructed(),'The exact entity is already marked for deconstruction by another action.')
+  local entry={entity=entity,unit=unit,id=id,cell=cell,force=force.index,surface=entity.surface.index,
+    position=entity.position,prototype=entity.name,quality=entity.quality.name,
+    status='requested_demolition',issued_tick=game.tick,mark_owned=true,issuing=true}
+  requests.removals[unit]=entry
+  local ok,ordered=pcall(entity.order_deconstruction,force)
+  entry.issuing=nil
+  if not ok or not ordered then
+    requests.removals[unit]=existing
+    if not ok then error(ordered,0) end
+    error('Factorio refused to mark '..id..' for deconstruction.')
+  end
+end
+
+local function shape(entry,entity)
+  return entity and entity.valid and entity.type~='entity-ghost' and entity.unit_number
+    and entity.surface.index==entry.surface and entity.force.index==entry.force and Builder.world_key(entity)==entry.id
+end
+
+local function built(entry,event)
+  local tag=event.tags and event.tags[token_tag]
+  if entry.ghost.valid or tag~=entry.token or not shape(entry,event.entity) then return end
+  if entry.body and entry.body~=event.entity then
+    entry.conflict='Ambiguous construction callback for '..entry.id
+    return
+  end
+  entry.body=event.entity
+end
+
+function M.tick()
+  local requests=active()
+  if not requests or not requests.surface then return end
+  local sf=game.surfaces[requests.surface]
+  local force=game.forces[requests.force]
+  if not sf or not force then return end
+  if next(requests.ghost_units) then
+    local orders={}
+    for _,robot in ipairs(sf.find_entities_filtered{type='construction-robot',force=force}) do
+      local order=robot.robot_order_queue[1]
+      local target=order and order.type==defines.robot_order_type.construct and order.target
+      if target and target.valid and target.type=='entity-ghost' then
+        local entry=requests.ghost_units[target.unit_number]
+        if entry and not entry.body and entry.ghost==target then orders[robot.unit_number]=entry.unit end
+      end
+    end
+    requests.previous_orders=requests.robot_orders
+    requests.robot_orders={tick=game.tick,targets=orders}
+  end
+end
+
+function M.robot_built(event)
+  local requests=active()
+  local robot=event.robot
+  if not requests or not (robot and robot.valid and robot.surface.index==requests.surface) then return end
+  local token=event.tags and event.tags[token_tag]
+  for _,frame in ipairs{requests.robot_orders,requests.previous_orders or {}} do
+    if frame.tick and game.tick-frame.tick<=1 then
+      local unit=frame.targets[robot.unit_number]
+      local entry=unit and requests.ghost_units[unit]
+      if entry and token==entry.token then built(entry,event);return end
+    end
+  end
+  if token then
+    for _,entry in pairs(requests.builds) do
+      if entry.token==token then entry.unproved_tick=game.tick;return end
+    end
+  end
+end
+
+function M.player_pre(event)
+  local requests=active()
+  local player=requests and game.get_player(event.player_index)
+  if not player or player.surface.index~=requests.surface then return end
+  requests.players[event.player_index]=nil
+  local stack=player.cursor_stack
+  local place=stack and stack.valid_for_read and stack.prototype.place_result
+  if not place then return end
+  local sample
+  for _,ghost in ipairs(player.surface.find_entities_filtered{position=event.position,type='entity-ghost',force=player.force}) do
+    if ghost.valid and ghost.ghost_name==place.name and ghost.quality.name==stack.quality.name then
+      local entry=requests.ghost_units[ghost.unit_number]
+      if sample or not entry or entry.ghost~=ghost then return end
+      sample={unit=entry.unit,tick=game.tick,item=stack.name,quality=stack.quality.name}
+    end
+  end
+  requests.players[event.player_index]=sample
+end
+
+function M.player_built(event)
+  local requests=active()
+  local sample=requests and requests.players[event.player_index]
+  if not sample or sample.tick~=game.tick then return end
+  requests.players[event.player_index]=nil
+  local items=event.consumed_items
+  local item=items and #items==1 and items[1]
+  if not item or not item.valid_for_read or item.name~=sample.item or item.quality.name~=sample.quality then return end
+  local entry=requests.ghost_units[sample.unit]
+  if entry then built(entry,event) end
+end
+
+local function mark_changed(event)
+  local requests=active()
+  local entity=event.entity
+  if not requests or not (entity and entity.valid and entity.unit_number) then return end
+  local entry=requests.removals[entity.unit_number]
+  if entry and entry.entity==entity and not entry.issuing then entry.mark_owned=false end
+end
+
+function M.mined(event)
+  local requests=active()
+  local entity=event.entity
+  if not requests or not (entity and entity.valid and entity.unit_number) then return end
+  local entry=requests.removals[entity.unit_number]
+  if entry and entry.mark_owned~=false and entry.entity==entity and entry.surface==entity.surface.index and entry.force==entity.force.index then
+    entry.mined_tick=game.tick
+  end
+end
+
+local function retire_build(work,requests,id,entry)
+  remember(work,entry,'construction_superseded',entry.unit)
+  if entry.unit then requests.ghost_units[entry.unit]=nil end
+  requests.builds[id]=nil
+  if work.build_receipts[entry.cell] then work.build_receipts[entry.cell][id]=nil end
+end
+
+local function remove_obsolete_body(work,entry)
+  if not shape(entry,entry.body) then
+    entry.conflict='The exact obsolete construction body for '..entry.id..' changed before it could be removed.'
+    return false
+  end
+  if M.owns_removal(work,entry.body) then return true end
+  local ok,reason=pcall(function()
+    Builder.check_native_body(entry.body)
+    M.request_removal(work,entry.id,entry.body,game.forces[entry.force],entry.cell)
+  end)
+  if not ok then
+    entry.obsolete=true
+    entry.conflict=tostring(reason)
+  end
+  return ok
+end
+
+function M.reconcile_scope(work,cell,wanted,reconfigure)
+  local requests=state(work)
+  local respawn={}
+  for unit,entry in pairs(requests.removals) do
+    if entry.cell==cell and wanted[entry.id] then
+      if entry.entity.valid and Builder.world_key(entry.entity)==entry.id and entry.entity.force.index==entry.force then
+        if entry.entity.to_be_deconstructed() then
+          if entry.mark_owned~=false then
+            entry.issuing=true
+            entry.entity.cancel_deconstruction(game.forces[entry.force])
+            entry.issuing=nil
+            assert(not entry.entity.to_be_deconstructed(),'Factorio did not cancel its exact deconstruction mark.')
+            remember(work,entry,'demolition_superseded',unit)
+            requests.removals[unit]=nil
+          end
+        else
+          remember(work,entry,'demolition_superseded',unit)
+          requests.removals[unit]=nil
+        end
+      elseif entry.mined_tick and not entry.entity.valid then
+        respawn[entry.id]={unit=unit,desired=wanted[entry.id]}
+      end
+    end
+  end
+  local ids={}
+  for id,entry in pairs(requests.builds) do
+    if entry.cell==cell then ids[#ids+1]=id end
+  end
+  table.sort(ids)
+  for _,id in ipairs(ids) do
+    local entry=requests.builds[id]
+    local desired=wanted[id]
+    local current_body=shape(entry,entry.body)
+    if desired and entry.obsolete then entry.obsolete=nil;entry.conflict=nil end
+    local settings_differ=desired and D.signature(desired.spec)~=D.signature(entry.spec)
+    if current_body and settings_differ then
+      local configured,reason=reconfigure(entry,desired)
+      if configured then
+        entry.spec,entry.center=desired.spec,desired.center
+        entry.conflict=nil
+      else
+        entry.conflict=reason or ('Exact built object '..id..' needs settings reconciliation.')
+      end
+    elseif not desired or settings_differ then
+      if desired then respawn[id]=respawn[id] or {desired=desired} end
+      local superseded=true
+      if current_body and not desired then
+        -- A verified native build can arrive after the edit's preflight.
+        -- Keep blocked demolition out of the foreground and retain its proof.
+        superseded=remove_obsolete_body(work,entry)
+      elseif entry.ghost and entry.ghost.valid and Builder.world_key(entry.ghost)==id
+        and entry.ghost.force.index==entry.force and entry.ghost.tags and entry.ghost.tags[token_tag]==entry.token then
+        entry.ghost.destroy{raise_destroy=true}
+      end
+      if superseded then retire_build(work,requests,id,entry) end
+    end
+  end
+  return respawn
+end
+
+function M.snapshot_ready(work,cell)
+  local requests=work.robot_build
+  if not requests then return true end
+  for _,entry in pairs(requests.builds) do
+    if entry.cell==cell and not (entry.body and not entry.ghost.valid and shape(entry,entry.body) and not entry.conflict) then
+      return false
+    end
+  end
+  for _,entry in pairs(requests.removals) do
+    if (entry.cell==cell or entry.cell==nil) and not (entry.mined_tick and not entry.entity.valid) then
+      return false
+    end
+  end
+  return true
+end
+
+function M.retire_scope(work,cell)
+  local requests=work.robot_build
+  if not requests then return end
+  for id,entry in pairs(requests.builds) do
+    if entry.cell==cell then
+      remember(work,entry,'built',entry.body and entry.body.valid and entry.body.unit_number)
+      requests.builds[id]=nil
+    end
+  end
+  for unit,entry in pairs(requests.removals) do
+    if entry.cell==cell or (entry.cell==nil and entry.mined_tick and not entry.entity.valid) then
+      remember(work,entry,'mined',unit)
+      requests.removals[unit]=nil
+    end
+  end
+end
+
+local function availability(entry,removal)
+  if entry.checked_tick and game.tick-entry.checked_tick<60 then return end
+  entry.checked_tick=game.tick
+  local surface,force=game.surfaces[entry.surface],game.forces[entry.force]
+  local location=entry.position or (entry.entity and entry.entity.valid and entry.entity.position)
+  if not surface or not force or not location then return end
+  local networks=surface.find_logistic_networks_by_construction_area(location,force)
+  local outcome='no_network'
+  if #networks>0 then
+    outcome='no_robots'
+    for _,network in ipairs(networks) do
+      if network.all_construction_robots>0 then
+        if removal then outcome='requested_demolition';break end
+        outcome='no_materials'
+        for _,item in ipairs(prototypes.entity[entry.spec.name].items_to_place_this or {}) do
+          if network.get_item_count{name=item.name,quality=entry.spec.quality or 'normal'}>=item.count then
+            outcome='requested_ghost'
+            break
+          end
+        end
+        if outcome=='requested_ghost' then break end
+      end
+    end
+  end
+  entry.status=outcome
+end
+
+function M.status(work,limit,cell,offset)
+  limit=math.floor(math.max(0,math.min(100,tonumber(limit) or 20)))
+  offset=math.floor(math.max(0,tonumber(offset) or 0))
+  local requests=work and work.robot_build
+  local rows,counts={},{}
+  local function append(entry,kind,unit)
+    if cell and entry.cell~=cell then return end
+    local status=entry.status or kind
+    counts[status]=(counts[status] or 0)+1
+    local row=evidence(entry,status,unit)
+    row.kind=kind
+    rows[#rows+1]=row
+  end
+  if requests then
+    for _,entry in pairs(requests.builds) do
+      if entry.obsolete then
+        append(entry,'deconstruction',entry.body.valid and entry.body.unit_number or nil)
+      else
+        append(entry,'construction',entry.unit)
+      end
+    end
+    for _,entry in pairs(requests.removals) do append(entry,'deconstruction',entry.unit) end
+  end
+  table.sort(rows,function(a,b) return a.key==b.key and a.kind<b.kind or a.key<b.key end)
+  local total=#rows
+  local page={}
+  for index=offset+1,math.min(total,offset+limit) do page[#page+1]=rows[index] end
+  local recent={}
+  for _,entry in ipairs(work and work.recent or {}) do
+    if not cell or entry.cell==cell then recent[#recent+1]=S.copy(entry) end
+  end
+  return {by_state=counts,requests=page,request_total=total,offset=offset,recent=recent}
+end
+
+function M.await(job,passive)
+  local requests=job.robot_build
+  if not requests then return true end
+  local progress={construction_pending=0,deconstruction_pending=0,construction_completed=0,deconstruction_completed=0,obstructed=0}
+  local blocked
+  local ids={}
+  for id in pairs(requests.builds) do ids[#ids+1]=id end
+  table.sort(ids)
+  for _,id in ipairs(ids) do
+    local entry=requests.builds[id]
+    if entry.obsolete then
+      blocked=blocked or entry.conflict
+      progress.deconstruction_pending=progress.deconstruction_pending+1
+      entry.status='blocked_demolition'
+    elseif entry.conflict then
+      blocked=blocked or entry.conflict
+      progress.construction_pending=progress.construction_pending+1
+      entry.status='configuration_conflict'
+    elseif entry.body and not entry.ghost.valid and shape(entry,entry.body) then
+      progress.construction_completed=progress.construction_completed+1
+      entry.status='built'
+      job.build_receipts[entry.cell]=job.build_receipts[entry.cell] or {}
+      job.build_receipts[entry.cell][id]=entry.body
+      requests.ghost_units[entry.unit]=nil
+    else
+      progress.construction_pending=progress.construction_pending+1
+      if entry.ghost and not entry.ghost.valid then
+        local detail=entry.unproved_tick and ' The native callback lacked a matching robot order.' or ''
+        entry.status='canceled_or_unproved'
+        blocked=blocked or 'Exact construction of '..id..' was cancelled or could not be proved.'..detail
+      elseif entry.ghost and (Builder.world_key(entry.ghost)~=entry.id
+        or not entry.ghost.tags or entry.ghost.tags[token_tag]~=entry.token) then
+        entry.status='changed_ghost'
+        blocked=blocked or 'The exact construction ghost for '..id..' was changed.'
+      elseif entry.ghost then
+        availability(entry,false)
+      else
+        if not entry.retry_tick or game.tick-entry.retry_tick>=30 then
+          order_build(requests,entry)
+          entry.retry_tick=game.tick
+        end
+        if not entry.ghost then progress.obstructed=progress.obstructed+1 end
+      end
+    end
+  end
+  for _,entry in pairs(requests.removals) do
+    if entry.mined_tick and not entry.entity.valid then
+      progress.deconstruction_completed=progress.deconstruction_completed+1
+      entry.status='mined'
+    else
+      progress.deconstruction_pending=progress.deconstruction_pending+1
+      if entry.mark_owned==false then
+        entry.status='foreign_demolition_mark'
+        blocked=blocked or 'Fabric no longer owns the deconstruction mark for '..entry.id..'.'
+      elseif not entry.entity.valid or (not entry.mined_tick and not entry.entity.to_be_deconstructed()) then
+        entry.status='canceled_or_unproved'
+        blocked=blocked or 'Exact deconstruction of '..entry.id..' was cancelled or could not be proved.'
+      else
+        availability(entry,true)
+      end
+    end
+  end
+  job.robot_progress=progress
+  job.robot_conflict=blocked
+  if blocked and not passive then error(blocked) end
+  if progress.deconstruction_pending>0 then
+    job.wait_reason='Awaiting deconstruction robots'
+    job.wait_phase='awaiting_deconstruction'
+    return false
+  end
+  if progress.construction_pending>0 then
+    job.wait_reason=progress.obstructed>0 and 'Awaiting construction and clear footprints' or 'Awaiting construction robots and materials'
+    job.wait_phase='awaiting_construction'
+    return false
+  end
+  job.wait_reason=nil
+  job.wait_phase=nil
+  return true
+end
+
+function M.retry(job,cell)
+  local requests=job.robot_build
+  if not requests then return 0 end
+  local requeued=0
+  for id,entry in pairs(requests.builds) do
+    if cell==nil or entry.cell==cell then
+      if entry.obsolete then
+        if remove_obsolete_body(job,entry) then
+          retire_build(job,requests,id,entry)
+          requeued=requeued+1
+        end
+      elseif entry.ghost and not entry.ghost.valid and not shape(entry,entry.body) then
+        requests.ghost_units[entry.unit]=nil
+        entry.ghost,entry.unit,entry.token,entry.body=nil,nil,nil,nil
+        entry.conflict,entry.unproved_tick,entry.retry_tick=nil,nil,nil
+        requeued=requeued+1
+      end
+    end
+  end
+  return requeued
+end
+
+function M.register(events,on_tick)
+  events.on_event(defines.events.on_tick,on_tick or M.tick)
+  events.on_event(defines.events.on_robot_built_entity,M.robot_built)
+  events.on_event(defines.events.on_pre_build,M.player_pre)
+  events.on_event(defines.events.on_built_entity,M.player_built)
+  events.on_event({defines.events.on_marked_for_deconstruction,defines.events.on_cancelled_deconstruction},mark_changed)
+  events.on_event({defines.events.on_player_mined_entity,defines.events.on_robot_mined_entity},M.mined)
+end
+return M

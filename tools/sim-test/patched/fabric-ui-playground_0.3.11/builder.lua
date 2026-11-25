@@ -1,0 +1,907 @@
+local S = require('__fabric-ui-playground__/snapshots')
+local D = require('__fabric-ui-playground__/diff')
+local InstantRetirement = require('__fabric-ui-playground__/instant_retirement')
+local M = {}
+
+local function key(entity, offset)
+  local x, y = entity.position.x, entity.position.y
+  if offset then x, y = x + offset.x, y + offset.y end
+  return entity.name .. '@' .. x .. ',' .. y .. ':' .. (entity.direction or 0)
+    .. ':' .. (entity.quality or 'normal')
+end
+
+local function world_key(entity)
+  local ghost = entity.type == 'entity-ghost'
+  return key{
+    name = ghost and entity.ghost_name or entity.name,
+    position = entity.position,
+    direction = entity.direction,
+    quality = entity.quality.name,
+  }
+end
+
+M.plan_key=key
+M.world_key=world_key
+
+local function links(snapshot, keys)
+  local result = {}
+  for _, wire in ipairs(snapshot.wires or {}) do
+    local a, b = keys[wire[1]], keys[wire[3]]
+    if a and b then
+      local left, right = a .. ':' .. wire[2], b .. ':' .. wire[4]
+      local signature = left < right and (left .. '>' .. right) or (right .. '>' .. left)
+      result[signature] = {a, wire[2], b, wire[4]}
+    end
+  end
+  return result
+end
+
+local function tile_changes(old, new)
+  local prior, changes = {}, {}
+  for _, tile in ipairs(old or {}) do prior[D.key(tile)] = tile end
+  for _, tile in ipairs(new or {}) do
+    local id = D.key(tile)
+    if not prior[id] or prior[id].name ~= tile.name then
+      changes[#changes + 1] = {before = prior[id], after = tile}
+    end
+    prior[id] = nil
+  end
+  for _, tile in pairs(prior) do changes[#changes + 1] = {before = tile} end
+  return changes
+end
+
+-- Geometric keys describe authored intent. Runtime ownership below requires
+-- an exact build receipt or an existing identity observation from this cell.
+function M.plan(previous, desired, staging)
+  if not previous or (not staging and #previous ~= #desired) then return nil end
+  local result = {parts = {}, links = {}, removed_links = {}, removals = {}, settings = {}, tiles = {}, count = 0}
+  local existing, surviving, new = {}, {}, {}
+  for index = 1, math.max(#previous, #desired) do
+    local old, part = previous[index], desired[index]
+    if old and part and (old.ref ~= part.ref or old.center.x ~= part.center.x or old.center.y ~= part.center.y) then return nil end
+    local center = (part or old).center
+    local snapshot = part and part.snapshot or S.empty()
+    local old_snapshot = old and old.snapshot or S.empty()
+    local retained, old_keys = {}, {}
+    for _, entity in ipairs(old_snapshot.entities or {}) do
+      local id = key(entity, center)
+      if retained[id] then return nil end
+      retained[id] = D.signature(entity)
+      old_keys[entity.entity_number] = id
+      existing[id] = (existing[id] or 0) + 1
+    end
+    local additions = S.copy(snapshot)
+    additions.entities, additions.tiles, additions.wires = {}, {}, {}
+    local new_keys, seen, ghosts = {}, {}, {}
+    for _, entity in ipairs(snapshot.entities or {}) do
+      local id = key(entity, center)
+      if seen[id] then return nil end
+      seen[id], new_keys[entity.entity_number], surviving[id] = true, id, true
+      if retained[id] then
+        if retained[id] ~= D.signature(entity) then
+          if not staging then return nil end
+          result.settings[id] = S.copy(entity)
+        end
+        retained[id] = nil
+      else
+        if new[id] then return nil end
+        new[id] = true
+        additions.entities[#additions.entities + 1] = S.copy(entity)
+        local source = staging and staging[entity.entity_number]
+        if source and source.valid and source.type == 'entity-ghost' then ghosts[entity.entity_number] = true end
+        result.count = result.count + 1
+      end
+    end
+    local tiles = tile_changes(old_snapshot.tiles, snapshot.tiles)
+    if #tiles > 0 and not staging then return nil end
+    for _, change in ipairs(tiles) do result.tiles[#result.tiles + 1] = S.copy(change) end
+    for id in pairs(retained) do result.removals[id] = true end
+    local old_links, new_links = links(old_snapshot, old_keys), links(snapshot, new_keys)
+    for signature, wire in pairs(old_links) do
+      if not new_links[signature] then result.removed_links[signature] = wire end
+    end
+    for signature, wire in pairs(new_links) do
+      if not old_links[signature] then result.links[signature] = wire end
+    end
+    if #additions.entities > 0 then
+      result.parts[#result.parts + 1] = {snapshot = additions, center = center, ghosts = ghosts}
+    end
+  end
+  for id in pairs(new) do if existing[id] then return nil end end
+  for id in pairs(result.removals) do if surviving[id] or existing[id] > 1 then return nil end end
+  return result
+end
+
+function M.has_overlap(plan, cell)
+  local occupied = {}
+  for _, entity in ipairs(cell.baseline.entities) do
+    local position = {x = entity.position.x + cell.center.x, y = entity.position.y + cell.center.y}
+    occupied[position.x .. ',' .. position.y] = true
+  end
+  for _, part in ipairs(plan.parts) do
+    for _, entity in ipairs(part.snapshot.entities) do
+      local position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
+      if occupied[position.x .. ',' .. position.y] then return true end
+    end
+  end
+  return false
+end
+
+function M.outer_changes(previous, desired)
+  local old, wanted = {}, {}
+  for _, part in ipairs(previous or {}) do
+    for _, entity in ipairs(part.snapshot.entities) do
+      local id = key(entity, part.center)
+      old[id] = old[id] or entity
+    end
+  end
+  local parts, settings = {}, {}
+  for _, part in ipairs(desired) do
+    local snapshot = S.copy(part.snapshot)
+    snapshot.entities, snapshot.tiles, snapshot.wires = {}, {}, {}
+    local local_keys = {}
+    for _, entity in ipairs(part.snapshot.entities) do
+      local id = key(entity, part.center)
+      if not wanted[id] then
+        if not old[id] then
+          snapshot.entities[#snapshot.entities + 1] = entity
+          local_keys[entity.entity_number] = true
+        elseif D.signature(old[id]) ~= D.signature(entity) then
+          settings[#settings + 1] = {id = id, before = old[id], after = entity, part = part}
+        end
+      end
+      wanted[id] = true
+    end
+    for _, wire in ipairs(part.snapshot.wires or {}) do
+      if local_keys[wire[1]] and local_keys[wire[3]] then snapshot.wires[#snapshot.wires + 1] = wire end
+    end
+    if #snapshot.entities > 0 then parts[#parts + 1] = {snapshot = snapshot, center = part.center} end
+  end
+  local removed = {}
+  for id in pairs(old) do if not wanted[id] then removed[id] = true end end
+  return parts, removed, settings
+end
+
+function M.remember_placement(receipts, entities)
+  for _, entity in ipairs(entities) do
+    if entity.valid and entity.type ~= 'entity-ghost' then receipts[world_key(entity)] = entity end
+  end
+end
+
+local function blocked(id, reason)
+  error('Fabric could not place ' .. id .. ' (' .. reason .. '). Clear its footprint and use /fabric retry to resume.')
+end
+
+function M.ready_to_place(surface, force, task)
+  local missing = {}
+  for _, entity in ipairs(task.snapshot.entities or {}) do
+    local position = {x = entity.position.x + task.center.x, y = entity.position.y + task.center.y}
+    local x, y = math.floor(position.x / 32), math.floor(position.y / 32)
+    if not force.is_chunk_charted(surface, {x, y}) then missing[x .. ',' .. y] = {x, y} end
+  end
+  if not next(missing) then
+    task.chart_started = nil
+    return true
+  end
+  task.chart_started = task.chart_started or game.tick
+  if game.tick - task.chart_started > 300 then
+    task.chart_started = nil
+    error('Fabric build site is waiting for charting. Use /fabric retry when the site is ready.')
+  end
+  local keys = {}
+  for id in pairs(missing) do keys[#keys + 1] = id end
+  table.sort(keys)
+  for _, id in ipairs(keys) do
+    local chunk = missing[id]
+    if not force.is_chunk_requested_for_charting(surface, chunk) then
+      local x, y = chunk[1] * 32, chunk[2] * 32
+      force.chart(surface, {{x, y}, {x + 31, y + 31}})
+    end
+  end
+  return false
+end
+
+function M.place(surface, force, part, receipts, deferred_rails)
+  local pending = S.copy(part.snapshot)
+  pending.entities = {}
+  local expected, included = {}, {}
+  for _, entity in ipairs(part.snapshot.entities) do
+    local id = key(entity, part.center)
+    local placed = receipts[id]
+    if placed and placed.valid and world_key(placed) == id and placed.force == force then
+      if placed.type == 'entity-ghost' then
+        local _, revived = placed.silent_revive{raise_revive = true}
+        if revived then receipts[id] = revived end
+      end
+    else
+      local position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
+      for _, occupant in ipairs(surface.find_entities_filtered{position = position, radius = 0.05}) do
+        if occupant.valid and world_key(occupant) == id
+          and not (occupant.type == 'entity-ghost' and occupant.force.name == 'Fabric Preview'
+            and occupant.tags and occupant.tags.fabric_preview) then
+          blocked(id, 'unclaimed unit ' .. tostring(occupant.unit_number) .. ' of force ' .. occupant.force.name)
+        end
+      end
+      receipts[id] = nil
+      expected[id], included[entity.entity_number] = true, true
+      pending.entities[#pending.entities + 1] = entity
+    end
+  end
+  local wires = {}
+  for _, wire in ipairs(pending.wires or {}) do
+    if included[wire[1]] and included[wire[3]] then wires[#wires + 1] = wire end
+  end
+  pending.wires = wires
+  local produced = {}
+  for _, placed in ipairs(S.place(surface, force, pending, part.center, nil, true)) do
+    if placed.valid then
+      local id = world_key(placed)
+      if expected[id] and placed.force == force then
+        receipts[id] = placed
+      else
+        produced[#produced + 1] = placed.type .. ' ' .. id
+      end
+    end
+  end
+  for _, entity in ipairs(part.snapshot.entities) do
+    local id = key(entity, part.center)
+    local placed = receipts[id]
+    local allow_ghost = part.ghosts and part.ghosts[entity.entity_number]
+    local prototype = prototypes.entity[entity.name]
+    if allow_ghost and (not placed or not placed.valid)
+      and (prototype.type == 'rail-signal' or prototype.type == 'rail-chain-signal')
+      and not next(entity.control_behavior or {}) and not next(entity.tags or {}) then
+      placed = surface.create_entity{
+        name = 'entity-ghost', inner_name = entity.name,
+        position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y},
+        direction = entity.direction, quality = entity.quality, force = force,
+        expires = false, raise_built = true,
+      }
+      if placed and world_key(placed) == id then receipts[id] = placed end
+    end
+    local deferred=deferred_rails and receipts[id]==placed and placed and placed.valid
+      and placed.type=='entity-ghost'
+      and (prototype.type:find('rail',1,true) or prototype.type=='train-stop')
+    if deferred then
+      deferred_rails[id]={entity=placed,cell=part.cell,required=not allow_ghost}
+    elseif not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost') then
+      local position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
+      local occupants = {}
+      for _, actual in ipairs(surface.find_entities_filtered{position = position, radius = 0.5}) do
+        if actual.valid then occupants[#occupants + 1] = actual.type .. ' ' .. world_key(actual) end
+      end
+      blocked(id, (allow_ghost and 'staged ghost' or 'required body') .. ' unconfirmed on '
+        .. surface.get_tile(position).name .. '; nearby ' .. table.concat(occupants, ', ')
+        .. '; other build output ' .. table.concat(produced, ', '))
+    end
+  end
+end
+
+function M.settle_rails(pending, receipts)
+  local keys={}
+  for id in pairs(pending or {}) do keys[#keys+1]=id end
+  table.sort(keys)
+  for _=1,#keys do
+    local progressed=false
+    for _,id in ipairs(keys) do
+      local request=pending[id]
+      if request then
+        local ghost=request.entity
+        if not ghost.valid or world_key(ghost)~=id then
+          blocked(id,'the exact construction ghost was changed')
+        end
+        local _,body=ghost.silent_revive{raise_revive=true}
+        if body then
+          assert(world_key(body)==id,'Fabric observed an unexpected rail build result for '..id)
+          receipts[request.cell][id]=body
+          pending[id]=nil
+          progressed=true
+        end
+      end
+    end
+    if not progressed then break end
+  end
+  for _,id in ipairs(keys) do
+    if pending[id] then
+      if pending[id].required then blocked(id,'the authored rail still needs its support or track') end
+      pending[id]=nil
+    end
+  end
+end
+
+local removable = {
+  ['arithmetic-combinator'] = true,
+  ['assembling-machine'] = true,
+  ['constant-combinator'] = true,
+  ['container'] = true,
+  ['decider-combinator'] = true,
+  ['electric-pole'] = true,
+  ['furnace'] = true,
+  ['lamp'] = true,
+  ['logistic-container'] = true,
+  ['rail-chain-signal'] = true,
+  ['rail-signal'] = true,
+  ['selector-combinator'] = true,
+  ['splitter'] = true,
+  ['transport-belt'] = true,
+  ['underground-belt'] = true,
+  ['wall'] = true,
+}
+
+local function wire_key(a, a_id, b, b_id)
+  local left, right = a .. ':' .. a_id, b .. ':' .. b_id
+  return left < right and (left .. '>' .. right) or (right .. '>' .. left)
+end
+
+local native_removable={
+  inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
+}
+local native_rail_pieces={
+  ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
+  ['elevated-straight-rail']=true,['elevated-half-diagonal-rail']=true,
+  ['elevated-curved-rail-a']=true,['elevated-curved-rail-b']=true,
+}
+local cybersyn_children={
+  _trigger='cybersyn2-circuit-trigger',
+  _red_latch='things-decider-combinator-invisible',
+  _green_latch='things-decider-combinator-invisible',
+}
+
+local function cybersyn_private_wires(entity)
+  if entity.name~='cybersyn2-combinator' or not script.active_mods.cybersyn2
+    or not (remote.interfaces.things and remote.interfaces.things.get_children) then return nil end
+  -- Things owns these exact children and removes them in its native mining
+  -- handler. A different child or any external helper wire is protected.
+  local err,children=remote.call('things','get_children',entity)
+  if err or not children then return nil end
+  local private={[entity.unit_number]=entity}
+  for name,descriptor in pairs(children) do
+    local child=descriptor.entity
+    if descriptor.thing or not (child and child.valid and child.unit_number and child.name==cybersyn_children[name]
+      and child.surface==entity.surface and child.force==entity.force
+      and child.position.x==entity.position.x and child.position.y==entity.position.y) then return nil end
+    private[child.unit_number]=child
+  end
+  for _,child in pairs(private) do
+    if child~=entity then
+      for _,connector in pairs(child.get_wire_connectors(false)) do
+        for _,connection in ipairs(connector.connections) do
+          local owner=connection.target.owner
+          if connection.origin~=defines.wire_origin.script or private[owner.unit_number]~=owner then return nil end
+        end
+      end
+    end
+  end
+  return private
+end
+
+local function removal_blocker(entity, allowed_wires, native, already_owned, instant)
+  -- Vanilla roboports may be mined by the native network, which returns their
+  -- stored robots and items. Instant removal cannot meet that contract.
+  local native_rail = native and native_rail_pieces[entity.name]
+  local native_stop = native and entity.name == 'train-stop'
+  local native_policy = native and (native_removable[entity.type] or entity.name == 'roboport' or native_rail or native_stop)
+  local instant_policy, instant_rail
+  if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
+  if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
+  if not (removable[entity.type] or native_policy or instant_policy)
+    or not (entity.minable or (instant_rail and entity.minable_flag)) then
+    return native and 'its prototype has no verified Fabric deconstruction policy' or 'requires native deconstruction'
+  end
+  if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
+  if (native_stop or (instant and entity.name == 'train-stop'))
+    and (entity.get_stopped_train() or #entity.get_train_stop_trains() > 0) then
+    return 'a train is stopped or scheduled here'
+  end
+  if entity.to_be_deconstructed() and not already_owned then return 'waiting for deconstruction' end
+  if instant then
+    local reason = InstantRetirement.reason(entity)
+    if reason then return reason end
+  end
+  if not native and not (instant and InstantRetirement.salvage(entity)) then
+    for index = 1, entity.get_max_inventory_index() do
+      local inventory = entity.get_inventory(index)
+      if inventory and not inventory.is_empty() then return 'its inventory still contains items' end
+    end
+  end
+  if (entity.type == 'assembling-machine' or entity.type == 'furnace') and entity.get_fluid_count() > 0 then
+    return 'it still contains fluid'
+  end
+  if not native and (entity.type == 'transport-belt' or entity.type == 'splitter' or entity.type == 'underground-belt') then
+    for index = 1, entity.get_max_transport_line_index() do
+      if #entity.get_transport_line(index) > 0 then return 'its belt still contains items' end
+    end
+  end
+  if entity.type == 'assembling-machine' or entity.type == 'furnace' then
+    if entity.crafting_progress > 0 then return 'it is crafting' end
+  end
+  local private=native and cybersyn_private_wires(entity)
+  if instant and entity.name=='cybersyn2-combinator' then
+    local reason=InstantRetirement.cybersyn2_controller_reason(entity)
+    if reason then return reason end
+    private=cybersyn_private_wires(entity)
+    if not private then return 'its private circuit children could not be verified' end
+  end
+  if instant and entity.name=='cybersyn-combinator' then
+    local reason
+    private,reason=InstantRetirement.legacy_private(entity)
+    if reason then return reason end
+  end
+  if native and entity.name=='cybersyn2-combinator' and not private then
+    return 'its private circuit children could not be verified'
+  end
+  for _, connector in pairs(entity.get_wire_connectors(false)) do
+    for _, connection in ipairs(connector.connections) do
+      local target = connection.target
+      local signature = wire_key(world_key(entity), connector.wire_connector_id, world_key(target.owner), target.wire_connector_id)
+      -- Ordinary same-force pole-to-pole copper is managed by Factorio's
+      -- electric grid. Native mining preserves both neighboring poles.
+      local copper = native and entity.type == 'electric-pole' and target.owner.type == 'electric-pole'
+        and target.owner.force == entity.force and connector.wire_connector_id == defines.wire_connector_id.pole_copper
+        and target.wire_connector_id == defines.wire_connector_id.pole_copper
+      local internal=private and connection.origin==defines.wire_origin.script and private[target.owner.unit_number]==target.owner
+      local allowed=allowed_wires and allowed_wires[signature]
+      if instant and allowed then
+        allowed=(allowed.a==connector and allowed.b==target) or (allowed.b==connector and allowed.a==target)
+      end
+      local authorized=copper or allowed
+      if not internal and (connection.origin~=defines.wire_origin.player or not authorized) then
+        return 'it has a connection outside this change'
+      end
+    end
+  end
+end
+
+function M.check_native_body(entity)
+  local reason=removal_blocker(entity,nil,true)
+  assert(not reason,'Fabric kept '..world_key(entity)..' because '..tostring(reason))
+end
+
+-- Fold only acknowledged native effects into an observed cell before its
+-- desired generation is superseded. Historic and foreign rows are distinct.
+function M.fold_robot(cell,current,observed,sources,receipts,removals,builds,configured,accepted,owners)
+  local known,entities,ids,serial={}, {}, {},0
+  local exact_current={}
+  for _,record in ipairs(current.entities) do
+    local observation=observed[record.entity_number]
+    if observation then exact_current[observation.unit]=record end
+  end
+  for _,record in ipairs(cell.baseline.entities) do
+    local number=record.entity_number
+    serial=math.max(serial,number)
+    local observation=cell.observed[number]
+    local removal=observation and removals[observation.unit]
+    if removal and removal.mined_tick and not removal.entity.valid then
+      cell.observed[number]=nil
+    else
+      local id=key(record,cell.center)
+      local desired=accepted and accepted.settings[id]
+      local live=observation and exact_current[observation.unit]
+      if configured and configured[id] and desired and live and D.signature(live)==D.signature(desired) then
+        record=S.copy(desired)
+        record.entity_number=number
+      end
+      entities[#entities+1]=record
+      known[id]=true
+      ids[number]=true
+    end
+  end
+  for _,record in ipairs(current.entities) do
+    local id=key(record,cell.center)
+    local body=receipts[id]
+    local birth=builds[id]
+    if birth and not birth.obsolete and body and body==sources[record.entity_number] and observed[record.entity_number] and not known[id] then
+      serial=serial+1
+      local authored=S.copy(birth.spec)
+      authored.entity_number=serial
+      authored.position=S.copy(record.position)
+      entities[#entities+1]=authored
+      cell.observed[serial]=observed[record.entity_number]
+      local owner_key=record.name..'@'..D.key(record)
+      cell.owners=cell.owners or {}
+      cell.owners[owner_key]=(owners and owners[id]) or birth.owner or cell.owners[owner_key]
+      known[id]=true
+    end
+  end
+  local wires={}
+  for _,wire in ipairs(cell.baseline.wires or {}) do
+    if ids[wire[1]] and ids[wire[3]] then wires[#wires+1]=wire end
+  end
+  cell.baseline.entities,cell.baseline.wires=entities,wires
+end
+
+function M.forget_mined_robot_unit(cell,unit)
+  if not (cell.baseline and cell.observed) then return end
+  local number
+  for candidate,observation in pairs(cell.observed) do
+    if observation.unit==unit then number=candidate;break end
+  end
+  if not number then return end
+  local retained={}
+  for _,entity in ipairs(cell.baseline.entities) do
+    if entity.entity_number~=number then retained[#retained+1]=entity end
+  end
+  local wires={}
+  for _,wire in ipairs(cell.baseline.wires or {}) do
+    if wire[1]~=number and wire[3]~=number then wires[#wires+1]=wire end
+  end
+  cell.baseline.entities,cell.baseline.wires=retained,wires
+  cell.observed[number]=nil
+end
+
+function M.require_safe_removal(entity)
+  local reason = removal_blocker(entity)
+  assert(not reason, 'Fabric kept ' .. world_key(entity) .. ' because ' .. tostring(reason))
+end
+
+local function plan_outer_removals(receipts,removed,force,would_transfer,native,owns_removal,instant)
+  local ids,targets={},{}
+  for id in pairs(removed) do ids[#ids+1]=id end
+  table.sort(ids)
+  for _,id in ipairs(ids) do
+    local entity=receipts[id]
+    if entity and entity.valid and entity.force==force and world_key(entity)==id and not would_transfer(id,entity) then
+      local reason=removal_blocker(entity,nil,native,owns_removal and owns_removal(entity),instant)
+      assert(not reason,'Fabric kept '..id..' because '..tostring(reason))
+      targets[id]=entity
+    end
+  end
+  return ids,targets
+end
+
+function M.check_outer_removals(receipts,removed,force,would_transfer,native)
+  plan_outer_removals(receipts,removed,force,would_transfer,native)
+end
+
+function M.remove_outer(receipts,removed,force,would_transfer,transfer,request,owns_removal)
+  local ids,targets=plan_outer_removals(receipts,removed,force,would_transfer,request~=nil,owns_removal)
+  for _,id in ipairs(ids) do
+    local target=targets[id]
+    if target and request then
+      request(id,target)
+    else
+      if target then
+        assert(target.destroy{raise_destroy=true},'Fabric could not remove '..id)
+      else
+        local entity=receipts[id]
+        if entity and entity.valid and entity.force==force and world_key(entity)==id then transfer(id,entity) end
+      end
+      receipts[id]=nil
+    end
+  end
+end
+
+function M.transferred(entity, receipts)
+  return receipts and receipts[world_key(entity)]==entity
+end
+
+local function matching(before, after)
+  return before and after and before.id == after.id and before.unit == after.unit
+end
+
+local function current_owners(cell, current, observed, sources)
+  local old = {}
+  for _, entity in ipairs(cell.baseline.entities) do old[key(entity, cell.center)] = entity end
+  local owned = {}
+  for _, entity in ipairs(current.entities) do
+    local id = key(entity, cell.center)
+    local baseline = old[id]
+    if baseline and matching(cell.observed[baseline.entity_number], observed[entity.entity_number]) then
+      owned[id] = {record = entity, entity = sources[entity.entity_number], baseline = baseline}
+    end
+  end
+  return owned
+end
+
+local function default_tank_temperature(behavior)
+  local signal=behavior and behavior.temperature_signal
+  return signal and signal.name=='signal-T' and signal.type=='virtual'
+    and next(behavior)=='temperature_signal' and not next(behavior,'temperature_signal')
+end
+
+local function matches_instant_authored(cell,record,target,id,previous)
+  -- Older synchronous captures could bind exact entities before Things
+  -- published controller tags or the tank's temperature signal was visible.
+  local missing_settings=(record.name=='cybersyn2-combinator' and not target.baseline.tags and record.tags)
+    or (record.name=='storage-tank' and not target.baseline.control_behavior and default_tank_temperature(record.control_behavior))
+  if not (missing_settings and previous) then return false end
+  local reference=(cell.owners or {})[record.name..'@'..D.key(record)]
+  local expected
+  if reference then
+    for _,part in ipairs(previous) do
+      if part.ref==reference then
+        for _,authored in ipairs(part.snapshot.entities) do
+          if key(authored,part.center)==id then
+            if expected then return false end
+            expected=authored
+          end
+        end
+      end
+    end
+  end
+  return expected and D.signature(record)==D.signature(expected)
+end
+
+local function plan_removal(cell,plan,current,observed,sources,native,owns_removal,instant,previous)
+  local owned = current_owners(cell, current, observed, sources)
+  local wires, allowed_wires = {}, {}
+  local signatures = {}
+  for signature in pairs(plan.removed_links) do signatures[#signatures + 1] = signature end
+  table.sort(signatures)
+  for _, signature in ipairs(signatures) do
+    local wire = plan.removed_links[signature]
+    local a, b = owned[wire[1]], owned[wire[3]]
+    if a and b then
+      local ac, bc = a.entity.get_wire_connector(wire[2], false), b.entity.get_wire_connector(wire[4], false)
+      if ac and bc and ac.is_connected_to(bc) then
+        local connection={a=ac,b=bc}
+        wires[#wires+1]=connection
+        allowed_wires[signature]=instant and connection or true
+      end
+    end
+  end
+  local removals = {}
+  for _, record in ipairs(current.entities) do
+    local id = key(record, cell.center)
+    local target = plan.removals[id] and owned[id]
+    -- A moved, replaced, or locally modified entity remains an override.
+    local signature=target and D.signature(record)
+    if target and (signature==D.signature(target.baseline)
+      or (instant and matches_instant_authored(cell,record,target,id,previous))) then
+      assert((cell.owners or {})[record.name .. '@' .. D.key(record)], 'Fabric cannot prove ownership of ' .. id)
+      local reason = removal_blocker(target.entity,allowed_wires,native,owns_removal and owns_removal(target.entity),instant)
+      assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '. Use /fabric retry when ready.')
+      local removal={id=id,entity=target.entity}
+      if instant then
+        removal.allowed_wires=allowed_wires
+        removal.cell=cell.id
+        removal.signature=signature
+        removal.observation=observed[record.entity_number]
+      end
+      removals[#removals+1]=removal
+    end
+  end
+  return wires,removals
+end
+
+function M.check_removals(cell,plan,current,observed,sources,native,owns_removal)
+  plan_removal(cell,plan,current,observed,sources,native,owns_removal)
+end
+
+function M.remove(cell,plan,current,observed,sources,request,owns_removal)
+  local wires,removals=plan_removal(cell,plan,current,observed,sources,request~=nil,owns_removal)
+  if not request then
+    for _,wire in ipairs(wires) do
+      assert(wire.a.disconnect_from(wire.b),'Fabric could not disconnect an authored wire')
+    end
+  end
+  for _, removal in ipairs(removals) do
+    if request then
+      request(removal.id,removal.entity)
+    else
+      assert(removal.entity.destroy{raise_destroy = true}, 'Fabric could not remove ' .. removal.id)
+    end
+  end
+end
+
+function M.plan_instant_outer(retirement,receipts,removed,force,would_transfer)
+  local ids,targets=plan_outer_removals(receipts,removed,force,would_transfer,false,nil,true)
+  for _,id in ipairs(ids) do
+    if targets[id] then InstantRetirement.add(retirement,{id=id,entity=targets[id]}) end
+  end
+  return ids
+end
+
+function M.plan_instant_cell(retirement,cell,plan,current,observed,sources,previous)
+  local wires,removals=plan_removal(cell,plan,current,observed,sources,false,nil,true,previous)
+  for _,wire in ipairs(wires) do retirement.wires[#retirement.wires+1]=wire end
+  for _,removal in ipairs(removals) do InstantRetirement.add(retirement,removal) end
+end
+
+function M.check_instant_observations(retirement,cells,force)
+  local captures={}
+  for index=retirement.cursor,#retirement.entries do
+    local entry=retirement.entries[index]
+    if entry.cell then
+      local cell=assert(cells[entry.cell],'The retirement instance is missing.')
+      if not captures[cell.id] then
+        local snapshot,observed,sources=S.capture(retirement.surface,force,cell.bounds,cell.center)
+        local units={}
+        for _,record in ipairs(snapshot.entities) do
+          local observation=observed[record.entity_number]
+          if observation then
+            units[observation.unit]={entity=sources[record.entity_number],record=record,observation=observation}
+          end
+        end
+        captures[cell.id]=units
+      end
+      local live=captures[cell.id][entry.unit]
+      assert(live and live.entity==entry.entity and matching(live.observation,entry.observation)
+        and D.signature(live.record)==entry.signature,'Fabric kept the changed retirement target '..entry.id)
+    end
+  end
+end
+
+function M.execute_instant_retirement(retirement,force)
+  InstantRetirement.execute(retirement,force,world_key,removal_blocker)
+end
+
+function M.copy_settings(target, source)
+  local removed = target.copy_settings(source)
+  for _, stack in ipairs(removed or {}) do
+    target.surface.spill_item_stack{position = target.position, stack = stack, allow_belts = false}
+  end
+end
+
+local function plan_settings(cell,plan,current,observed,sources,staging)
+  local owned=current_owners(cell,current,observed,sources)
+  local ids,settings={},{}
+  for id in pairs(plan.settings) do ids[#ids+1]=id end
+  table.sort(ids)
+  for _,id in ipairs(ids) do
+    local target,desired=owned[id],plan.settings[id]
+    if target and D.signature(target.record)==D.signature(target.baseline) then
+      local source=staging[desired.entity_number]
+      assert(source and source.valid and source.type~='entity-ghost','Fabric could not prepare settings for '..id)
+      settings[#settings+1]={id=id,target=target.entity,source=source}
+    end
+  end
+  return settings
+end
+
+function M.check_configuration(cell,plan,current,observed,sources,staging)
+  plan_settings(cell,plan,current,observed,sources,staging)
+end
+
+function M.configure(cell,plan,current,observed,sources,staging,surface,progress)
+  for _,settings in ipairs(plan_settings(cell,plan,current,observed,sources,staging)) do
+    M.copy_settings(settings.target,settings.source)
+    progress[settings.id]=true
+  end
+  local tiles = {}
+  for _, change in ipairs(plan.tiles) do
+    local position = (change.after or change.before).position
+    position = {x = position.x + cell.center.x, y = position.y + cell.center.y}
+    if surface.get_tile(position).name == (change.before and change.before.name or 'refined-concrete') then
+      tiles[#tiles + 1] = {name = change.after and change.after.name or 'refined-concrete', position = position}
+    end
+  end
+  if #tiles > 0 then surface.set_tiles(tiles, false, false, true, false) end
+end
+
+function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,native)
+  local baseline = cell.baseline
+  local known, last_id, retained = {}, 0, {}
+  for _, entity in ipairs(baseline.entities) do
+    local id = key(entity, cell.center)
+    if not plan.removals[id] then
+      known[id] = entity.entity_number
+      local desired = plan.settings[id]
+      if desired then
+        local authored = S.copy(desired)
+        authored.entity_number = entity.entity_number
+        retained[#retained + 1] = authored
+      else
+        retained[#retained + 1] = entity
+      end
+    end
+    last_id = math.max(last_id, entity.entity_number)
+  end
+
+  local expected, expected_count = {}, 0
+  for _,part in ipairs(plan.parts) do
+    for _,entity in ipairs(part.snapshot.entities) do
+      local id = key(entity, part.center)
+      assert(not expected[id], 'Fabric placement plan repeats ' .. id)
+      expected[id] = true
+      expected_count = expected_count + 1
+    end
+  end
+  assert(expected_count == plan.count, 'Fabric placement plan has an inconsistent entity count')
+
+  local indexes, owned, additions = {}, {}, {}
+  local confirmed, confirmed_units, confirmed_count = {}, {}, 0
+  for _, entity in ipairs(current.entities) do
+    local id = key(entity, cell.center)
+    local index = known[id]
+    local before = index and cell.observed[index]
+    local after = observed[entity.entity_number]
+    local real = sources[entity.entity_number]
+    local matches_baseline = matching(before, after)
+    local has_receipt = expected[id] and after and real and real.valid and receipts[id] == real
+    if has_receipt and (not matches_baseline or native) then
+      -- Another edit can fold a received native body into this cell before
+      -- its saved scope confirms. Its live receipt still proves the placement.
+      local unit = after.unit or after.id
+      assert(unit and not confirmed[id] and not confirmed_units[unit],
+        'Fabric received ambiguous placement evidence for ' .. id)
+      confirmed[id], confirmed_units[unit] = true, true
+      confirmed_count = confirmed_count + 1
+    end
+    if matches_baseline then
+      if settings_applied and settings_applied[id] then
+        assert(D.signature(entity) == D.signature(plan.settings[id]), 'Fabric could not confirm settings for ' .. id)
+      end
+      owned[id] = real
+      indexes[id] = index
+    elseif has_receipt then
+      assert(not index and after, 'Fabric could not confirm ownership of ' .. id)
+      last_id = last_id + 1
+      local copy = S.copy(entity)
+      copy.entity_number = last_id
+      additions[#additions + 1] = {entity = copy, observed = after}
+      owned[id], indexes[id] = real, last_id
+    end
+  end
+  assert(confirmed_count == expected_count, 'Fabric could not confirm every placed entity')
+
+  if native then
+    local removed={}
+    for signature in pairs(plan.removed_links) do removed[#removed+1]=signature end
+    table.sort(removed)
+    for _,signature in ipairs(removed) do
+      local wire=plan.removed_links[signature]
+      local a,b=owned[wire[1]],owned[wire[3]]
+      if a and b then
+        local ac,bc=a.get_wire_connector(wire[2],false),b.get_wire_connector(wire[4],false)
+        if ac and bc and ac.is_connected_to(bc) then
+          assert(ac.disconnect_from(bc),'Fabric could not disconnect an authored wire')
+        end
+      end
+    end
+  end
+
+  local added_wires = {}
+  local signatures = {}
+  for signature in pairs(plan.links) do signatures[#signatures + 1] = signature end
+  table.sort(signatures)
+  for _, signature in ipairs(signatures) do
+    local wire = plan.links[signature]
+    local a, b = owned[wire[1]], owned[wire[3]]
+    -- A deliberate local deletion or replacement retains priority over an
+    -- authored addition. An unrelated body at that position stays untouched.
+    if a and b then
+      local ac, bc = a.get_wire_connector(wire[2], true), b.get_wire_connector(wire[4], true)
+      assert(ac and bc, 'Fabric could not find an authored wire connector')
+      assert(ac.is_connected_to(bc) or ac.connect_to(bc, false), 'Fabric could not connect an authored wire')
+      added_wires[#added_wires + 1] = {indexes[wire[1]], wire[2], indexes[wire[3]], wire[4]}
+    end
+  end
+
+  local keys = {}
+  for _, entity in ipairs(baseline.entities) do
+    local id = key(entity, cell.center)
+    if not plan.removals[id] then
+      keys[entity.entity_number] = id
+    else
+      cell.observed[entity.entity_number] = nil
+    end
+  end
+  local previous_wires = links(baseline, keys)
+  local wires = {}
+  for signature, wire in pairs(previous_wires) do
+    if not plan.removed_links[signature] then
+      wires[#wires + 1] = {known[wire[1]], wire[2], known[wire[3]], wire[4]}
+    end
+  end
+  for _, wire in ipairs(added_wires) do wires[#wires + 1] = wire end
+  for _, record in ipairs(additions) do
+    retained[#retained + 1] = record.entity
+    cell.observed[record.entity.entity_number] = record.observed
+  end
+  if #plan.tiles > 0 then
+    local tiles = {}
+    for _, tile in ipairs(baseline.tiles) do tiles[D.key(tile)] = tile end
+    for _, change in ipairs(plan.tiles) do
+      tiles[D.key(change.after or change.before)] = change.after
+    end
+    local sorted = {}
+    for id in pairs(tiles) do sorted[#sorted + 1] = id end
+    table.sort(sorted)
+    baseline.tiles = {}
+    for _, id in ipairs(sorted) do baseline.tiles[#baseline.tiles + 1] = tiles[id] end
+  end
+  baseline.entities, baseline.wires = retained, wires
+end
+
+return M

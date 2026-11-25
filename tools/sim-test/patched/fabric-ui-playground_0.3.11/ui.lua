@@ -1,0 +1,486 @@
+local slot_tuning=require('__fabric-ui-playground__/slot_tuning')
+local runtime=require("__fabric-ui-playground__/runtime")
+local world_areas=require("__fabric-ui-playground__/world_areas")
+local navigation=require("__fabric-ui-playground__/navigation")
+local components=require("__fabric-ui-playground__/components")
+local overrides=require("__fabric-ui-playground__/overrides")
+local highlight_styles=require("__fabric-ui-playground__/world").styles
+local M = {root="fabric_ui_playground", revision="35"}
+local ROW_HEIGHT, ROW_STEP, LIST_TOP = 36, 40, 52
+local Slots=require('__fabric-ui-playground__/slots')
+local function row_step(item)
+  local t=item.template_id and runtime.template(item.template_id)
+  return ROW_STEP+(t and #(t.slot_definitions or {})>0 and (8+#t.slot_definitions*32) or 0)+(item.pending_slots and 52 or 0)
+end
+local function total_height(items) local n=0;for _,item in ipairs(items) do n=n+row_step(item) end;return n end
+local function visible_items(state)
+  local items=(state.drag and state.drag.preview) or (state.pending_order and state.pending_order.preview) or (state.placement and state.placement.order) or state.items
+  if state.placement then
+    local copy={};local found=false;for _,ref in ipairs(items) do if ref.placement_draft then copy[#copy+1]=state.placement.row;found=true else copy[#copy+1]=ref end end
+    if not found then copy[#copy+1]=state.placement.row end;items=copy
+  end
+  local actual={};for _,ref in ipairs(state.items or {}) do actual[ref.id]=ref end
+  local resolved={};for _,ref in ipairs(items) do local item=actual[ref.id] or ref;local draft=state.pending_slots and state.pending_slots[item.id];if draft then local copy={};for k,v in pairs(item) do copy[k]=v end;copy.slot_assignments=draft.assignments;copy.pending_slots=true;item=copy end;resolved[#resolved+1]=item end;items=resolved
+  if state.workspace=='world' and state.camera_area and not (state.pending_neighbors==true or (state.pending_neighbors==nil and state.camera_area.neighbors_expanded)) then
+    local out={};local group
+    for _,ref in ipairs(items) do
+      if ref.neighbor and not ref.neighbor_group then
+        if not group then group={id=-state.camera_area.id,neighbor_group=true,neighbor=true,name='Neighbors',icon='utility/list_view',members={},patches={}};out[#out+1]=group end
+        group.members[#group.members+1]=ref
+        for _,patch in ipairs(ref.patches or {}) do group.patches[#group.patches+1]=patch end
+      else out[#out+1]=ref end
+    end
+    return out
+  end
+  return items
+end
+local function slot_height(state)
+  local t=state.parent_template;if not t then return 0 end
+  local height=96+#(t.slot_definitions or {})*44+(t.slot_eligible and 36 or 0)
+  for i in ipairs(t.slot_definitions or {}) do if runtime.template((t.slot_previews or {})[i]) then height=height+40 end end
+  return height
+end
+local function list_top(state) return LIST_TOP+((state.workspace=="collection" or state.world_camera_mode) and 28 or 0)+(state.parent_template and 92 or 0)+slot_height(state) end
+local WINDOW_WIDTH, ROW_WIDTH, NAME_WIDTH = 420, 396, 272
+local icons = {
+  ["Iron Plate Pickup"]="item/iron-plate",
+  ["Copper Plate Pickup"]="item/copper-plate",
+  ["Steel Dropoff"]="item/steel-plate",
+}
+
+local function row_name(id) return M.root.."_row_"..id end
+
+function M.close(player)
+  components.sample_action(player,nil)
+  -- Clean up controls from the discarded scrolling experiment on reload.
+  for _, suffix in ipairs({"_scroll","_thumb"}) do
+    local old=player.gui.screen[M.root..suffix]
+    if old then old.destroy() end
+  end
+  for _, element in pairs(player.gui.screen.children) do
+    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
+  end
+end
+
+-- Restore the composite window's stacking without moving or rebuilding rows.
+function M.raise_rows(player,state)
+  for _, item in ipairs(visible_items(state)) do
+    local row=player.gui.screen[row_name(item.id)]
+    if row then row.bring_to_front() end
+  end
+  if state.drag then
+    local active=player.gui.screen[row_name(state.drag.id)]
+    if active then active.bring_to_front() end
+  end
+  local footer=player.gui.screen[M.root.."_footer"]
+  if footer then footer.bring_to_front() end
+  local review=player.gui.screen[M.root.."_review"]
+  if review then review.bring_to_front() end
+  local panel=player.gui.screen[M.root.."_tuning"]
+  if panel then panel.bring_to_front() end
+  local detail=player.gui.screen[overrides.panel_name]
+  if detail then detail.bring_to_front() end
+  for _,name in ipairs({'fabric_ui_metadata','fabric_ui_category','fabric_ui_add_template','fabric_template_picker','fabric_position_picker','fabric_remove_confirm','fabric_edit_placement','fabric_usages','fabric_slot_picker','fabric_anchor_prompt'}) do
+    local modal=player.gui.screen[name];if modal then modal.bring_to_front() end
+  end
+end
+
+function M.layout(player, state, moving_id, raise_rows)
+  local root=player.gui.screen[M.root]
+  if not root then return end
+  local scale=player.display_scale
+  local origin=root.location
+  local row_offset=0
+  for i, item in ipairs(visible_items(state)) do
+    local row=player.gui.screen[row_name(item.id)]
+    if row then
+      if item.id ~= moving_id then
+        local x=math.floor(origin.x+12*scale)
+        local y=math.floor(origin.y+(list_top(state)+row_offset)*scale)
+        if row.location.x ~= x or row.location.y ~= y then row.location={x=x,y=y} end
+      end
+    end
+    row_offset=row_offset+row_step(item)
+  end
+  local footer=player.gui.screen[M.root.."_footer"]
+  if footer then
+    footer.apply_order.visible=state.pending_order~=nil or state.pending_neighbors~=nil
+    footer.apply_order.caption=state.pending_neighbors~=nil and "Apply changes" or "Apply order"
+    footer.style.height=(state.pending_order or state.pending_neighbors~=nil) and 76 or 36
+    root.style.height=(list_top(state)+52)+total_height(visible_items(state))+((state.pending_order or state.pending_neighbors~=nil) and 40 or 0)
+    footer.location={x=math.floor(origin.x+12*scale),
+      y=math.floor(origin.y+(list_top(state)+4+total_height(visible_items(state)))*scale)}
+  end
+  local review=player.gui.screen[M.root.."_review"]
+  if review then review.location={x=math.floor(origin.x+12*scale),y=math.floor(origin.y+72*scale)} end
+  if raise_rows then M.raise_rows(player,state) end
+end
+
+function M.move(player, state, id, y)
+  local root=player.gui.screen[M.root]
+  if not root then return end
+  local local_y=(y-root.location.y)/player.display_scale-list_top(state)
+  local destination,offset=1,0
+  for i,item in ipairs(visible_items(state)) do
+    if local_y>=offset+row_step(item)/2 then destination=i+1 end
+    offset=offset+row_step(item)
+  end
+  destination=math.max(1,math.min(#visible_items(state),destination))
+  state.drag=state.drag or {id=id,tick=game.tick}
+  state.drag.destination=destination
+  state.drag.preview=state.drag.preview or {table.unpack(visible_items(state))}
+  local list=state.drag.preview
+  for i,item in ipairs(list) do if item.id==id then table.remove(list,i);table.insert(list,destination,item);break end end
+  local target=state.workspace=="collection" and state.parent_template or state.camera_area
+  state.items=target and (state.workspace=="collection" and target.children or target.items) or {}
+  state.world_demo.groups=target and (state.workspace=="collection" and target.area.groups or target.groups) or {}
+  -- Never reposition the frame currently controlled by the mouse.
+  M.layout(player,state,id)
+end
+
+local tuning_fields={
+  {key="row_offset",label="Whole row ↑ / ↓",default=-5,min=-12,max=12},
+  {key="icon_offset",label="Icon ↑ / ↓",default=1,min=-8,max=8},
+  {key="text_offset",label="Text ↑ / ↓",default=0,min=-8,max=8},
+  {key="control_offset",label="Grip and × ↑ / ↓",default=1,min=-8,max=8},
+  {key="icon_size",label="Icon size",default=24,min=16,max=28},
+}
+local function tuning(state)
+  state.tuning=state.tuning or {}
+  for _, f in ipairs(tuning_fields) do
+    if state.tuning[f.key]==nil then state.tuning[f.key]=f.default end
+  end
+  return state.tuning
+end
+local function offset(element,value)
+  element.style.top_margin=value
+  element.style.bottom_margin=-value
+end
+function M.apply_tuning(player,state)
+  slot_tuning.apply(player.gui.screen[M.root],state)
+  local t=tuning(state)
+  for _, item in ipairs(visible_items(state)) do
+    local row=player.gui.screen[row_name(item.id)]
+    if row and row.contents then
+      local c=row.contents
+      offset(c,t.row_offset)
+      offset(c.icon_slot,t.icon_offset)
+      c.icon_slot.icon.style.size=t.icon_size
+      offset(c.item_name,t.text_offset)
+      offset(c.grip,t.control_offset)
+      offset(c.remove,t.control_offset)
+    end
+  end
+end
+function M.show_tuning(player,state)
+  local old=player.gui.screen[M.root.."_tuning"]
+  if old then old.destroy(); return end
+  local change_mode=state.tuning_target=="changes" or
+    (not state.tuning_target and player.gui.screen[overrides.panel_name]~=nil)
+  local slot_mode=state.tuning_target=="slots" or state.tuning_target=="slot_previews"
+  local header_mode=state.tuning_target=="header"
+  state.tuning_target=slot_mode and state.tuning_target or (header_mode and "header" or (change_mode and "changes" or "references"))
+  local fields=slot_mode and slot_tuning.fields_for(state.tuning_target) or header_mode and navigation.tuning_fields or (change_mode and overrides.tuning_fields or tuning_fields)
+  local t=slot_mode and slot_tuning.values(state,state.tuning_target) or header_mode and navigation.tuning(state) or (change_mode and overrides.tuning(state) or tuning(state))
+  local panel=player.gui.screen.add{type="frame",name=M.root.."_tuning",direction="vertical"}
+  components.titlebar(panel,{title="Live UI tuning",close_tags={action="tuning"}})
+  panel.add{type="drop-down",name="tuning_target",items={"Reference rows","Change rows","Fabric title","Slot rows","Slot preview rows"},
+    selected_index=slot_mode and (state.tuning_target=="slots" and 4 or 5) or header_mode and 3 or (change_mode and 2 or 1),tags={action="tuning_target"}}
+  if not change_mode and not header_mode and not slot_mode then
+  panel.add{type="label",caption="World highlight"}
+  panel.add{type="drop-down",name="highlight_style_picker",items=highlight_styles,
+    selected_index=state.highlight_style or 5,tags={action="highlight_style"}}
+  panel.add{type="label",caption="Choose a style, then hover a linked row."}
+  panel.add{type="button",caption="Restore demo rows",tags={action="restore_world_rows"}}
+  panel.add{type="line"}
+  end
+  panel.add{type="label",caption="Negative = up · changes apply immediately"}
+  for _, f in ipairs(fields) do
+    local line=panel.add{type="flow",direction="horizontal"}
+    line.style.vertical_align="center"
+    line.add{type="label",caption=f.label}.style.width=170
+    local minus=line.add{type="button",caption="−",tags={action="tune",key=f.key,delta=-1}}
+    minus.style.width=28; minus.style.padding=0
+    line.add{type="label",name="tuning_value",caption=tostring(t[f.key])}.style.width=32
+    local plus=line.add{type="button",caption="+",tags={action="tune",key=f.key,delta=1}}
+    plus.style.width=28; plus.style.padding=0
+  end
+  panel.add{type="button",caption="Done",tags={action="tuning"}}
+  local root=(header_mode and player.gui.screen.fabric_ui_controls) or player.gui.screen[overrides.panel_name] or player.gui.screen[M.root] or panel
+  local scale=player.display_scale
+  local x=root.location.x+(WINDOW_WIDTH+8)*scale
+  if x+350*scale>player.display_resolution.width then x=root.location.x-350*scale end
+  panel.location={x=math.max(0,x),y=math.max(0,math.min(root.location.y,player.display_resolution.height-540*scale))}
+end
+function M.select_tuning(player,state,index)
+  local panel=player.gui.screen[M.root.."_tuning"]
+  if panel then panel.destroy() end
+  state.tuning_target=({"references","changes","header","slots","slot_previews"})[index] or "references"
+  M.show_tuning(player,state)
+end
+function M.adjust(player,state,element)
+  local slot_mode=state.tuning_target=="slots" or state.tuning_target=="slot_previews"
+  local header_mode=state.tuning_target=="header"
+  local change_mode=state.tuning_target=="changes"
+  local t=slot_mode and slot_tuning.values(state,state.tuning_target) or header_mode and navigation.tuning(state) or (change_mode and overrides.tuning(state) or tuning(state))
+  for _, f in ipairs(slot_mode and slot_tuning.fields_for(state.tuning_target) or header_mode and navigation.tuning_fields or (change_mode and overrides.tuning_fields or tuning_fields)) do
+    if f.key==element.tags.key then
+      t[f.key]=math.max(f.min,math.min(f.max,t[f.key]+element.tags.delta))
+      element.parent.tuning_value.caption=tostring(t[f.key])
+      if header_mode then navigation.apply_tuning(player,state)
+      elseif change_mode then overrides.apply_tuning(player,state) else M.apply_tuning(player,state) end
+      return
+    end
+  end
+end
+
+local function create_row(player,item)
+    local row=components.reference_frame(player.gui.screen,{name=row_name(item.id), direction="vertical",
+      tags={fabric_ui_row=true, id=item.id}})
+    row.style.width=ROW_WIDTH
+    row.style.height=row_step(item)-4
+    row.style.padding=4
+    row.style.vertical_align="top"
+    local contents=row.add{type="flow", name="contents", direction="horizontal"}
+    contents.style.margin=0
+    contents.style.padding=0
+    contents.style.height=28
+    contents.style.horizontal_spacing=4
+    contents.style.vertical_align="center"
+    local slot=contents.add{type="flow",name="icon_slot",direction="horizontal"}
+    slot.style.size=28
+    slot.style.vertical_align="center"
+    slot.style.horizontal_align="center"
+    local icon=slot.add{type="sprite", name="icon", sprite=item.icon or icons[item.name] or "item/blueprint"}
+    icon.style.size=28
+    icon.style.margin=0
+    icon.style.stretch_image_to_widget_size=true
+    local name=contents.add{type="label", name="item_name", caption=item.name, tooltip=item.name.." · Click to locate and inspect", style="bold_label"}
+    name.style.margin=0
+    name.style.height=28
+    name.style.vertical_align="center"
+    name.style.width=NAME_WIDTH
+    name.style.single_line=true
+    name.style.horizontally_stretchable=false
+    name.style.horizontally_squashable=false
+    local grip=contents.add{type="empty-widget", name="grip", style="draggable_space_in_train_schedule", tooltip="Drag to reorder"}
+    grip.style.margin=0
+    grip.style.width=60
+    grip.style.height=28
+    grip.drag_target=row
+    local remove=components.reference_remove(contents,{name="remove",
+      tags={action="remove", id=item.id}, tooltip="Remove "..item.name})
+    remove.style.margin=0
+    remove.style.width=16
+    remove.style.height=28
+    remove.visible=not item.neighbor and not item.origin
+    if item.placement_draft then name.style.font_color={1,.75,.25};name.tooltip='Not added yet · drag to choose priority';remove.tags={action='placement_close'} end
+    if item.neighbor then name.style.font_color={0.55,0.8,1};name.tooltip="Neighbor contribution · reorder to control precedence inside this cell" end
+    local function enable_hover(element)
+      element.raise_hover_events=true
+      for _, child in pairs(element.children) do enable_hover(child) end
+    end
+    local host=item.template_id and runtime.template(item.template_id)
+    if host and #(host.slot_definitions or {})>0 then
+      local slots=row.add{type='flow',name='slots',direction='vertical'};slots.style.left_margin=24;slots.style.vertical_spacing=4;slots.style.top_margin=4
+      for i,slot in ipairs(host.slot_definitions) do
+        local line=slots.add{type='flow',direction='horizontal'};line.style.height=28;line.style.vertical_align='center'
+        local label=line.add{type='label',raise_hover_events=true,tags={action='slot_patches',id=item.id,slot=i}}
+        label.style.width=66;label.style.height=28;label.style.vertical_align='center'
+        local names={'Empty'};local ids={0};local selected=1
+        local assignment=item.slot_assignments and item.slot_assignments[i]
+        for _,t in ipairs(Slots.choices(host,slot)) do
+          names[#names+1]='[img='..t.icon..'] '..t.name;ids[#ids+1]=t.id
+          if t.id==assignment then selected=#ids end
+        end
+        if assignment and selected==1 then names[#names+1]='Unavailable · '..(runtime.template(assignment).name);ids[#ids+1]=assignment;selected=#ids end
+        local active=Slots.anchor_exists(host,slot.anchor)
+        if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
+        local picker=line.add{type='button',caption=names[selected],enabled=active,raise_hover_events=true,tags={action='slot_open',id=item.id,slot=i}}
+        picker.style.width=246;picker.style.horizontal_align='left'
+        line.add{type='sprite-button',sprite='utility/close',style='tool_button',enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip='Empty this slot'}.style.size=28
+      end
+      if item.pending_slots then local apply=slots.add{type='button',caption='Apply',tags={action='slot_apply',id=item.id}};apply.style.width=348;apply.style.height=36;apply.style.top_margin=8 end
+    end
+    enable_hover(contents)
+end
+
+function M.refresh_summary(player,state)
+  local root=player.gui.screen[M.root]
+  if root and state.parent_template and root.editing_subject then
+    local count=overrides.pending_count(state.parent_template)
+    local subject=state.parent_template.name.." ("..(state.parent_template.category or "Base Grid")..")"
+    root.editing_subject.template_name.tooltip=subject
+    root.editing_subject.template_name.caption=subject
+    local review=player.gui.screen[M.root.."_review"]
+    if review then review.review_changes.enabled=count>0 end
+    root.editing_subject.pending_count.caption=(count>0 and "[color=1,0.72,0.3]•[/color]  " or "")..count.." pending "..(count==1 and "change" or "changes")
+  end
+end
+
+local function update_slot_badges(row,item,host)
+  if not row.slots then return end
+  local counts={}
+  for _,patch in ipairs(item.patches or {}) do
+    if patch.slot then counts[patch.slot]=(counts[patch.slot] or 0)+1 end
+  end
+  for i,slot in ipairs(host.slot_definitions) do
+    local label=row.slots.children[i].children[1]
+    local count=counts[i] or 0
+    local caption=(slot.name or ('Slot '..i))..(count>0 and ' [color=1,0.72,0.3]•[/color]' or '')
+    local tooltip=count..' slot patches · click to inspect'
+    if label.caption~=caption then label.caption=caption end
+    if label.tooltip~=tooltip then label.tooltip=tooltip end
+  end
+end
+
+function M.refresh_rows(player,state)
+  local root=player.gui.screen[M.root]
+  if not root then return end
+  local wanted={}
+  for _, item in ipairs(visible_items(state)) do
+    wanted[item.id]=true
+    local row=player.gui.screen[row_name(item.id)]
+    local host=item.template_id and runtime.template(item.template_id)
+    local revision=helpers.table_to_json({host and host.slot_definitions or {},item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
+    if row and row.tags.slot_revision~=revision then row.destroy();row=nil end
+    if not row then create_row(player,item);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
+    update_slot_badges(row,item,host)
+    local count=overrides.count(item)
+    local label=player.gui.screen[row_name(item.id)].contents.item_name
+    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](Preview)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
+    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches").."\nClick to locate and inspect"
+  end
+  for _, element in pairs(player.gui.screen.children) do
+    if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end
+  end
+  if state.override_selected and not wanted[state.override_selected] and not state.reviewing_parent then overrides.close(player,state) end
+  root.style.height=(list_top(state)+52)+total_height(visible_items(state))
+  root.list_space.style.height=total_height(visible_items(state))+8
+  M.refresh_summary(player,state)
+  M.apply_tuning(player,state)
+  M.layout(player,state,nil,true)
+end
+
+function M.build(player, state)
+  state.drag=nil
+  local old=player.gui.screen[M.root]
+  if old then state.location=old.location end
+  M.close(player)
+  local root=player.gui.screen.add{type="frame", name=M.root, direction="vertical", raise_hover_events=true}
+  root.style.width=WINDOW_WIDTH
+  root.style.padding=12
+  local window_height=(list_top(state)+52)+total_height(visible_items(state))
+  root.style.height=window_height
+  local actions={}
+  if state.parent_template then
+    actions[#actions+1]={name='usages',sprite='fabric-ui-map-white',tags={action='show_usages'},tooltip='Show Usages'}
+    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},tooltip='Toggle preview underlay'}
+  elseif state.camera_area then
+    actions[#actions+1]={name='neighbors',sprite='fabric-ui-neighbors-white',tags={action='toggle_neighbors'},tooltip='Group or expand neighbors'}
+  end
+  components.titlebar(root,{title=state.workspace=='collection' and 'Edit Template' or 'Edit Instance',close_tags={action='close'},icon_actions=actions})
+  components.meta_bar(player)
+  navigation.show(player,state)
+  if state.workspace=="world" and state.world_camera_mode then
+    local subject=root.add{type="flow",direction="horizontal"}
+    subject.style.height=24; subject.style.vertical_align="center"
+    subject.add{type="label",caption=state.camera_area and ((state.camera_area.icon and ("[img="..state.camera_area.icon.."] ") or "")..state.camera_area.name) or "Outside instance areas",
+      style="bold_label"}
+    if state.camera_area then
+      subject.add{type="sprite-button",sprite="utility/rename_icon",
+        style="mini_button_aligned_to_text_vertically_when_centered",
+        tags={action="metadata_open"},tooltip="Edit instance name"}
+    end
+  end
+  if state.workspace=="collection" then
+    local subject=root.add{type="flow",name="editing_subject",direction="horizontal"}
+    subject.style.height=24
+    subject.style.vertical_align="center"
+    local name=subject.add{type="label",name="template_name",
+      caption=state.parent_template and state.parent_template.name or "Outside template areas",
+      style="bold_label"}
+    name.style.maximal_width=202
+    name.tooltip=state.parent_template and state.parent_template.name or nil
+    if state.parent_template then
+      subject.add{type="sprite-button",name="edit_metadata",sprite="utility/rename_icon",
+        style="mini_button_aligned_to_text_vertically_when_centered",
+        tags={action="metadata_open"},tooltip="Edit name and category"}
+      local gap=subject.add{type="empty-widget"}
+      gap.style.horizontally_stretchable=true
+      subject.style.horizontally_stretchable=true
+      subject.add{type="label",name="pending_count",caption="",style="caption_label"}
+    end
+  end
+  if state.parent_template then
+    local slot=root.add{type="empty-widget",name="review_slot"}
+    slot.style.height=36; slot.style.bottom_margin=24
+    local review_frame=player.gui.screen.add{type="frame",name=M.root.."_review",direction="vertical",style="invisible_frame"}
+    review_frame.style.padding=0; review_frame.style.width=ROW_WIDTH; review_frame.style.height=36
+    local review=review_frame.add{type="button",name="review_changes",caption="[img="..components.icons.submit.."]  View Changes",tags={action="template_changes"}}
+    review.style.width=ROW_WIDTH
+    review.style.height=36
+    local t=state.parent_template
+    local manager=root.add{type='flow',direction='vertical'};manager.style.height=slot_height(state);manager.style.vertical_spacing=4
+    manager.add{type='label',caption='Slots',style='caption_label'}.style.height=24
+    local function anchor_row(i,anchor,label)
+      local preview=i>0 and runtime.template((t.slot_previews or {})[i])
+      local frame
+      if i>0 then
+        frame=components.reference_frame(manager,{direction='vertical',raise_hover_events=true,tags={preview_anchor=i}})
+        frame.style.width=396;frame.style.height=preview and 80 or 40
+      end
+      local line=(frame or manager).add{type='flow',direction='horizontal',raise_hover_events=true,tags={preview_anchor=i,slot_tune_kind='slots'}}
+      line.style.height=28;line.style.width=388;line.style.horizontal_spacing=4;line.style.vertical_align='center'
+      line.add{type='label',name='slot_label',caption=label..(anchor and ('  [entity='..anchor.name..']') or ' · inactive'),style='bold_label',raise_hover_events=true,tags={preview_anchor=i}}.style.width=i>0 and 130 or 176
+      local space=line.add{type='empty-widget',raise_hover_events=true,tags={preview_anchor=i}};space.style.horizontally_stretchable=true
+      local change=line.add{type='button',name='anchor_button',caption=anchor and 'Change anchor' or 'Select anchor',raise_hover_events=true,tags={action='slot_anchor_pick',slot=i,preview_anchor=i}}
+      change.style.width=i>0 and (preview and 224 or 130) or 170;change.style.height=28
+      if i>0 and not preview then
+        local button=line.add{type='button',name='preview_button',caption='Preview',enabled=anchor~=nil,raise_hover_events=true,tags={action='slot_preview_open',slot=i,preview_anchor=i}}
+        button.style.width=90;button.style.height=28
+      end
+      if i>0 then components.reference_remove(line,{name='slot_remove',tags={action='slot_delete',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Delete slot and its assignments'}) end
+      if preview then
+        local row=components.reference_frame(frame,{direction='horizontal',raise_hover_events=true,tags={preview_anchor=i}})
+        row.style.width=388;row.style.height=36
+        local contents=row.add{type='flow',direction='horizontal',raise_hover_events=true,tags={preview_anchor=i,slot_tune_kind='slot_previews'}}
+        contents.style.width=380;contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
+        local icon=contents.add{type='sprite',name='preview_icon',sprite=preview.icon or 'item/blueprint',raise_hover_events=true,tags={preview_anchor=i}};icon.style.size=28
+        local name=contents.add{type='label',name='slot_label',caption=preview.name,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
+        name.style.width=328;name.style.single_line=true
+        components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
+      end
+    end
+    for i,slot in ipairs(t.slot_definitions or {}) do anchor_row(i,slot.anchor,'Slot '..i) end
+    manager.add{type='button',caption='+ Add a Slot',enabled=#(t.slot_definitions or {})<32,tags={action='slot_add'}}.style.width=396
+    manager.add{type='checkbox',caption='Can be filled into a slot',state=t.slot_eligible or false,enabled=#(t.slot_definitions or {})==0,tags={action='slot_eligible'}}
+    if t.slot_eligible then anchor_row(0,t.slot_anchor,'Template anchor') end
+    local section=root.add{type="label",caption="References",style="caption_label"}
+    section.style.height=24
+  end
+  local list_space=root.add{type="empty-widget",name="list_space"}
+  list_space.style.height=total_height(visible_items(state))+8
+  -- A click raises its top-level frame before Lua handles the event. Keeping
+  -- this footer separate prevents an Add click from covering every row.
+  local footer=player.gui.screen.add{type="frame",name=M.root.."_footer",direction="vertical",style="invisible_frame"}
+  footer.style.width=ROW_WIDTH
+  footer.style.height=36
+  local apply=footer.add{type='button',name='apply_order',caption='Apply order',tags={action='apply_order'},visible=state.pending_order~=nil}
+  apply.style.width=ROW_WIDTH;apply.style.height=36
+  local add=footer.add{type="button", name="add_template", caption=state.workspace=="collection" and "+ Reference a Template" or "+ Add a Template",
+    style="train_schedule_add_interrupt_station_button", tags={action="add"}}
+  if state.workspace=='world' and not state.camera_area then add.caption='Create instance';add.tags={action='create_instance',preview_create=true};add.raise_hover_events=true end
+  add.enabled=state.workspace~="collection" or state.parent_template~=nil
+  add.style.width=ROW_WIDTH
+  add.style.height=36
+  if state.location then root.location=state.location else
+    root.location={x=math.max(0,(player.display_resolution.width-WINDOW_WIDTH*player.display_scale)/2),
+      y=math.max(0,(player.display_resolution.height-window_height*player.display_scale)/2)}
+  end
+  M.refresh_rows(player,state)
+  if state.override_selected then overrides.show(player,state,state.override_selected) end
+end
+
+M.visible_items=visible_items
+return M
