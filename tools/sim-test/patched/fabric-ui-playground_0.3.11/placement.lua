@@ -164,7 +164,7 @@ function M.show(player,state)
   local panel=player.gui.screen.add{type="frame",name=M.name,direction="vertical"}
   panel.style.width=380
   components.titlebar(panel,{title=state.workspace=="collection" and "Reference a Template" or "Add a Template",
-    close_tags={action="placement_close"},icon_actions={{name="preview",sprite="fabric-ui-eye",tags={action="placement_toggle_preview"},tooltip="Toggle placement preview"}}})
+    close_tags={action="placement_close"},icon_actions={{name="preview",sprite="fabric-ui-eye",tags={action="placement_toggle_preview"},toggled=true,tooltip="The placement preview is shown. Click to hide it."}}})
   panel.add{type="label",caption="Template",style="caption_label"}
   local names={}
   for _,template in ipairs(state.placement.catalog) do names[#names+1]=template.name end

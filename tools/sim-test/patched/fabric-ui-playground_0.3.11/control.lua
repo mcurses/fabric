@@ -389,7 +389,11 @@ handle_click=function(e)
       if s.parent_template then R.toggle_reference(p,s.parent_template,t.id);ui.refresh_rows(p,s) end
     elseif a=='toggle_underlay' then
       local template=s.parent_template
-      if template then template.show_underlay=template.show_underlay==false;R.underlay(p,template) end
+      if template then
+        template.show_underlay=template.show_underlay==false;R.underlay(p,template)
+        local on=template.show_underlay~=false
+        if e.element and e.element.valid then e.element.toggled=on;e.element.tooltip=ui.underlay_tooltip(on) end
+      end
     elseif a=='template_changes' then
       if s.parent_template then s.reviewing_parent=true;review.edit(p,s,s.parent_template.id,nil,'edit_start') end
     elseif a=='edit_start' or a=='edit_exit' then
@@ -428,6 +432,7 @@ handle_click=function(e)
     elseif a=='placement_positions' then placement.positions(p,s)
     elseif a=='placement_position_pick' then placement.position_pick(p,s,t.index)
     elseif a=='placement_toggle_preview' then s.placement.preview_enabled=not s.placement.preview_enabled;placement.restore_preview(p,s)
+      if e.element and e.element.valid then local on=s.placement.preview_enabled and true or false;e.element.toggled=on;e.element.tooltip=on and 'The placement preview is shown. Click to hide it.' or 'The placement preview is hidden. Click to show it.' end
     elseif a=='placement_picker' then placement.picker(p,s);if not p.gui.screen.fabric_template_picker and s.pending_slots then Slots.preview_drafts(p,s) end
     elseif a=='placement_pick' then placement.pick(p,s,t.index);ui.refresh_rows(p,s)
     elseif a=='placement_close' then placement.close(p,s);ui.refresh_rows(p,s)

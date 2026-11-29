@@ -331,7 +331,7 @@ local function update_slot_badges(row,item,host)
     local label=row.slots.children[i].children[1]
     local count=counts[i] or 0
     local caption=(slot.name or ('Slot '..i))..(count>0 and ' [color=1,0.72,0.3]•[/color]' or '')
-    local tooltip=count..' slot patches · click to inspect'
+    local tooltip=count>0 and (count..' slot patches · click to inspect') or 'No patches in this slot'
     if label.caption~=caption then label.caption=caption end
     if label.tooltip~=tooltip then label.tooltip=tooltip end
   end
@@ -374,6 +374,8 @@ function M.refresh_rows(player,state)
   M.layout(player,state,nil,true)
 end
 
+-- A toggle shows which state it is in: pressed in and named in its tooltip.
+function M.underlay_tooltip(on) return on and 'The base grid and previews under this template are shown. Click to hide them.' or 'The base grid and previews under this template are hidden. Click to show them.' end
 function M.build(player, state)
   state.drag=nil
   local old=player.gui.screen[M.root]
@@ -387,7 +389,8 @@ function M.build(player, state)
   local actions={}
   if state.parent_template then
     actions[#actions+1]={name='usages',sprite='fabric-ui-map-white',tags={action='show_usages'},tooltip='Show Usages'}
-    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},tooltip='Toggle preview underlay'}
+    local on=state.parent_template.show_underlay~=false
+    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},toggled=on,tooltip=M.underlay_tooltip(on)}
   elseif state.camera_area then
     actions[#actions+1]={name='neighbors',sprite='fabric-ui-neighbors-white',tags={action='toggle_neighbors'},tooltip='Group or expand neighbors'}
   end
