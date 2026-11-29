@@ -171,6 +171,12 @@ function M.instance_status(player,state)
   end
   local template=state.workspace=='collection' and state.parent_template
   local cell=template or state.camera_area;panel.visible=true
+  if template and player.surface.index==runtime.store().collection_surface.index then -- remembered per template, for coming back
+    state.template_views=state.template_views or {}
+    local seen={x=player.position.x,y=player.position.y}
+    local ok,zoom=pcall(function() return player.zoom end);if ok then seen.zoom=zoom end
+    state.template_views[template.id]=seen
+  end
   panel.subject.caption=cell and ((cell.icon and ('[img='..cell.icon..'] ') or '')..cell.name) or 'No Instance'
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}

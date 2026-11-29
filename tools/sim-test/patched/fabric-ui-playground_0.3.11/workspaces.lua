@@ -93,6 +93,12 @@ function M.switch(player,state,key)
     view(player,db,center,db.world_surface)
   end
   player.zoom=0.35
+  if key=='collection' then -- back on a template that was left zoomed: keep its zoom
+    local at=player.position
+    for _,seen in pairs(state.template_views or {}) do
+      if seen.zoom and math.abs(seen.x-at.x)<0.5 and math.abs(seen.y-at.y)<0.5 then player.zoom=seen.zoom end
+    end
+  end
   M.select_camera(player,state)
 end
 function M.categories(state) return R.store().categories end
@@ -105,7 +111,13 @@ function M.focus_template(player,state,id)
   local known=false;for _,open in ipairs(state.open_templates) do if open==id then known=true end end
   if not known then state.open_templates[#state.open_templates+1]=id;if #state.open_templates>6 then table.remove(state.open_templates,1) end end
   world.clear(state)
-  view(player,db,area.center,db.collection_surface);player.zoom=0.35
+  -- Come back to where this template was last looked at, and how closely (navigation.instance_status records it).
+  local seen=state.template_views and state.template_views[id];local b=area.edit_bounds
+  if seen and b and seen.x>=b.left_top.x and seen.x<=b.right_bottom.x and seen.y>=b.left_top.y and seen.y<=b.right_bottom.y then
+    view(player,db,{x=seen.x,y=seen.y},db.collection_surface);player.zoom=seen.zoom or 0.35
+  else
+    view(player,db,area.center,db.collection_surface);player.zoom=0.35
+  end
   M.select_camera(player,state);return true
 end
 function M.create_template(player,state,name,options)
