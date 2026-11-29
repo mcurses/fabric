@@ -547,7 +547,7 @@ function M.init(api)
   if not piece then return end
   local r=entry(e.entity)
   if observes_source(piece,op)and piece.marked_tick and e.entity.to_be_deconstructed() and e.entity.force.name=='player' and e.robot.force==e.entity.force and r and r.id==piece.id then
-   piece.mined_tick=game.tick;log('source-robot-mined',{op=op.id,piece=piece.index,source=entity(e.entity),robot=e.robot and e.robot.unit_number,player=e.player_index,actor=actor})
+   piece.mined_tick=game.tick;log('source-robot-mined',{op=op.id,piece=piece.index,source=entity(e.entity),robot=e.robot and e.robot.unit_number,player=e.player_index,actor='robot'})
   else invalidate(piece,'removal not matching verified robot cut')end
  end)
  events.on_event(defines.events.on_object_destroyed,function(e)
