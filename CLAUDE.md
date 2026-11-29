@@ -47,8 +47,18 @@ lists them).
   open a template goes through the same switch (`sandbox(p)` in `control.lua`). Without it edits become ghosts and
   preview ghosts are invisible; this regressed once when new Edit buttons skipped it.
 - Edits are built at once. A template editor that shows the player's own edit as a ghost is broken.
-- Previews (slot previews, "Only as Preview" references) are visible as ghosts, never part of the template, never
-  counted as "contains".
+- Previews (slot previews, references added "Only as context") are visible as ghosts, never part of the template,
+  never counted as "contains".
+- What a reference shows includes what was chosen for its slots: drawn with it, built with it, hidden with it,
+  checked for conflicts with it. In a template editor a slot choice takes effect when it is picked; there is no
+  Apply step there. A second path that draws the same content separately gets none of this: Max chose Bayspine
+  Provider for slot 1 of a previewed Bay spine, built the preview, and the slot stayed a ghost. (Max, 2026-11-29)
+- A conflict is computed from what a preview is meant to show, not from the ghosts that still stand: the game
+  removes a preview ghost the moment the player builds on its spot. What is shown is remembered (`area.wanted`),
+  a removed ghost is put back, the own object is marked red, and the check runs right after every build or
+  removal, against every preview ghost in the area whoever drew it. Only the template's own visible objects are
+  marked; an identical own object on the spot is no conflict. *"da ist oben ein Belt, der eigentlich kollidieren
+  müsste mit einer Schiene … die werden mir nicht angezeigt"* (Max, 2026-11-29)
 - Whatever is shown beside the template (the base grid under it, a reference, a preview) can be switched off and on
   with one click, per reference with the eye on its row. Showing or hiding is display only: it is not a change, and
   the reference stays part of the template. *"If I reference a template, I want a simple toggle to show and hide it."*
@@ -84,18 +94,30 @@ lists them).
   (`slot_tuning.lua`), and the tuning pass wins. A control added to a row needs its room in both; the slot preview's
   Edit button stuck out of the window through two packages because only the first was changed.
 - A toggle shows its state: pressed in while on, and its tooltip says what is shown and what a click does.
+- One fact, one place, one word. Before adding a label, ask what the row already says and through which control.
+  A reference row says two things: whether the reference is part of the template (the word "(context)" behind
+  its name when it is not) and how it is shown (the eye and the build button, nothing behind the name). Never a
+  membership word that sounds like a display mode, never two brackets. *"was ist der Unterschied zwischen in
+  Klammern Preview und … only as Ghosts. Also das ist irgendwie Duplicate … überhaupt zweimal Sachen in Klammern
+  zu haben"* (Max, 2026-11-29)
 
 **The work queue**
 
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
+- Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
+  A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
+  Whoopsie, das ist so, man kann halt jetzt nicht weiterspielen."* (Max, 2026-11-29)
+- Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
+  It keeps only what holds something, and the stop names that object and what it holds.
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip.
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
   or the chat. To find what is in the way, search by position without a radius: a radius search only finds
   objects centred on the spot and misses the roboport two tiles away that covers it.
 - Open, to be decided by Max: a change stitched into a template may not fit in another place that uses the
-  template (the Grid's roboport stands there). Today the work stops there until the player clears the spot and
-  presses Retry. It never deletes what is in the way.
+  template (the Grid's roboport stands there). Today the work stops there and the player chooses: clear the spot
+  and Retry, or "Leave it there" (that object is then missing in that place). It never deletes what is in the way.
+  Not decided: whether it should go on by itself and show the place as a conflict instead of stopping.
 
 ## When Max names one oddity
 
@@ -137,3 +159,13 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   where an identical inserter stands, and the paste returns the standing one.
 - Building by script (`create_entity`) does not raise `on_built_entity`; a test that builds this way must set the
   player's `template_dirty` itself or the edit is not seen.
+- The game removes a ghost, also one of another force, when an object is built on its spot. A script can create
+  a ghost over a standing object.
+- A rail over a belt: `can_place_entity` says no with `build_check_type=manual`, yes with the default.
+- A ghost's `bounding_box` (with its orientation) finds exactly the tiles a rail of any shape collides on. For a
+  signal or a stop `can_place_entity` fails on many more tiles (their rail is missing), so the box decides what
+  is marked.
+- Other mods keep invisible helper objects beside some objects (cybersyn2 combinators). They are not selectable
+  and a blueprint does not capture them; counts and conflict checks skip what is not `selectable_in_game`.
+- A context reference may contain the template being edited (Bay spine shown inside Universal request contains
+  Universal request): its ghosts then lie on the template's identical own objects, which is not a conflict.
