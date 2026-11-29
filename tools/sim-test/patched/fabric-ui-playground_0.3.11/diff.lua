@@ -16,6 +16,11 @@ function M.signature(entity,position)
   if e.direction==0 then e.direction=nil end
   if e.control_behavior and e.control_behavior.circuit_set_filters then e.filters=nil end
   if e.name=='ghost-scanner-ia' or e.name=='cybersyn2-combinator' then e.control_behavior=nil end
+  -- Once a circuit wire is attached the game writes out the default "no circuit condition"; that is no change.
+  if e.control_behavior and e.control_behavior.circuit_condition_enabled==false then
+    e.control_behavior.circuit_condition_enabled=nil
+    if not next(e.control_behavior) then e.control_behavior=nil end
+  end
   return stable(e)
 end
 -- Snapshot-local blueprint numbers index exact engine observations. They are

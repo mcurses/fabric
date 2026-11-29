@@ -341,6 +341,10 @@ local native_removable={
 local direct_removable={
   inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
   pipe=true,['pipe-to-ground']=true,pump=true,radar=true,
+  ['infinity-container']=true,['infinity-pipe']=true,
+}
+local ground_rails={
+  ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
 }
 local native_rail_pieces={
   ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
@@ -390,8 +394,9 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   local instant_policy, instant_rail
   if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
   if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
-  local direct = not native and not instant and direct_removable[entity.type]
+  local direct = not native and not instant and (direct_removable[entity.type] or ground_rails[entity.name])
   if direct then
+    if ground_rails[entity.name] and not entity.can_be_destroyed() then return 'a train occupies the rail' end
     if entity.get_fluid_count() > 0 then return 'it still contains fluid' end
     if entity.type == 'inserter' and entity.held_stack.valid_for_read then return 'its hand contains items' end
   end
@@ -400,7 +405,7 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   local named = explicit and entity.can_be_destroyed()
   if not (removable[entity.type] or native_policy or instant_policy or direct or named)
     or not (entity.minable or (instant_rail and entity.minable_flag)) then
-    return native and 'its prototype has no verified Fabric deconstruction policy' or 'requires native deconstruction'
+    return native and 'its prototype has no verified Fabric deconstruction policy' or 'Instant build cannot remove this kind of object (switch Instant build off and robots can)'
   end
   if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
   if (native_stop or ((instant or explicit) and entity.name == 'train-stop'))
@@ -412,7 +417,9 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
     local reason = InstantRetirement.reason(entity)
     if reason then return reason end
   end
-  if not native and not (instant and InstantRetirement.salvage(entity)) then
+  -- An infinity chest conjures its contents; nothing is lost with it.
+  if not native and not (instant and InstantRetirement.salvage(entity))
+    and not (direct and entity.type=='infinity-container') then
     for index = 1, entity.get_max_inventory_index() do
       local inventory = entity.get_inventory(index)
       if inventory and not inventory.is_empty() then return 'its inventory still contains items' end
@@ -688,7 +695,8 @@ function M.check_removals(cell,plan,current,observed,sources,native,owns_removal
 end
 
 function M.remove(cell,plan,current,observed,sources,request,owns_removal)
-  local wires,removals=plan_removal(cell,plan,current,observed,sources,request~=nil,owns_removal)
+  -- Without robots the caller passes false, not nil: judge the removal as the preflight did.
+  local wires,removals=plan_removal(cell,plan,current,observed,sources,request and true or false,owns_removal)
   if not request then
     for _,wire in ipairs(wires) do
       assert(wire.a.disconnect_from(wire.b),'Fabric could not disconnect an authored wire')

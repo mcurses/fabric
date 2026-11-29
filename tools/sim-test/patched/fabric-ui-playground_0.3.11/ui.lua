@@ -478,6 +478,11 @@ function M.build(player, state)
     root.location={x=math.max(0,(player.display_resolution.width-WINDOW_WIDTH*player.display_scale)/2),
       y=math.max(0,(player.display_resolution.height-window_height*player.display_scale)/2)}
   end
+  -- The game's own Map editor panel fills the top left corner (about 470 x 310); stay clear of it.
+  local scale=player.display_scale
+  if player.controller_type==defines.controllers.editor and root.location.x<474*scale and root.location.y<310*scale then
+    root.location={x=math.min(480*scale,math.max(0,player.display_resolution.width-WINDOW_WIDTH*scale)),y=root.location.y}
+  end
   M.refresh_rows(player,state)
   if state.override_selected then overrides.show(player,state,state.override_selected) end
 end
