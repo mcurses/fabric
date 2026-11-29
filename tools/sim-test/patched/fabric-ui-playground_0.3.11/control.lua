@@ -172,6 +172,9 @@ events.on_event(defines.events.on_tick,function(e)
     end) end end
   end
   if storage.fabric_job then tick_job();return end
+  if R.store() and not R.store().attached and R.store().anchors_follow~=1 then
+    for _,p in pairs(game.connected_players) do if participates(p) then safe(p,function() R.repair_anchors(p) end);break end end
+  end
   for _,p in pairs(game.connected_players) do
     local s=storage.players and storage.players[p.index]
     if s and s.snapshot_schema then

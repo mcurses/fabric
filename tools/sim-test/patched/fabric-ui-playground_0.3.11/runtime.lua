@@ -1980,6 +1980,11 @@ function M.commit(player,t,own_override,library_source)
   end
   M.store().preview_cache={}
   Versions.publish(t,own,t.children,dependencies)
+  local followed=Slots.reanchor(t)
+  if #followed>0 then
+    M.store().slot_revision=(M.store().slot_revision or 0)+1
+    player.print(Slots.reanchor_text(t,followed))
+  end
   M.render_editor(player,t)
   for _,other in ipairs(M.catalog()) do
     if drafts[other.id] then M.render_editor(player,other,drafts[other.id])
@@ -2209,6 +2214,21 @@ function M.create_instance(player,position)
   db.cells[id]=cell
   cell.border=rendering.draw_rectangle{surface=db.world_surface,left_top=bounds.left_top,right_bottom=bounds.right_bottom,color={.2,.9,1},width=2}
   M.rebuild_world(player);return cell
+end
+-- Templates stitched before anchors followed their objects: repaired once, each said to the player.
+function M.repair_anchors(player)
+  local db=M.store()
+  if db.anchors_follow==1 then return end
+  db.anchors_follow=1
+  for _,t in ipairs(M.catalog()) do
+    if t.snapshot then
+      local followed=Slots.reanchor(t)
+      if #followed>0 then
+        player.print(Slots.reanchor_text(t,followed))
+        M.refresh_metadata(player,t)
+      end
+    end
+  end
 end
 function M.refresh_metadata(player,t)
   M.store().preview_cache={};M.store().slot_revision=(M.store().slot_revision or 0)+1

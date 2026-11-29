@@ -25,6 +25,68 @@ function M.anchor_exists(t,anchor)
   end
   return false
 end
+-- An anchor names one object of its template by kind, spot and direction. When the player moves that object the
+-- anchor follows it, instead of pointing at the empty spot and switching the slot off. It follows only where it is
+-- clear which object is meant: all lost anchors of one kind fit the template again after one and the same shift,
+-- or a single lost anchor has exactly one object of its kind and direction to go to. Otherwise nothing changes
+-- and the slot row asks for a new anchor as before. Returns what followed and how many stay lost.
+function M.reanchor(t)
+  local function spot(name,p) return name..'@'..p.x..','..p.y end
+  local groups,held={}, {}
+  local function note(slot,anchor)
+    if not anchor then return end
+    if M.anchor_exists(t,anchor) then held[spot(anchor.name,anchor.position)]=true
+    else groups[anchor.name]=groups[anchor.name] or {};table.insert(groups[anchor.name],{slot=slot,anchor=anchor}) end
+  end
+  for i,slot in ipairs(t.slot_definitions or {}) do note(i,slot.anchor) end
+  note(0,t.slot_anchor)
+  local moved,lost={},0
+  for name,group in pairs(groups) do
+    local free={}
+    for _,e in ipairs(t.snapshot.entities or {}) do
+      if e.name==name and not held[spot(name,e.position)] then free[#free+1]=e end
+    end
+    local function target(anchor,dx,dy)
+      for _,e in ipairs(free) do
+        if e.position.x==anchor.position.x+dx and e.position.y==anchor.position.y+dy and (e.direction or 0)==(anchor.direction or 0) then return e end
+      end
+    end
+    local shifts={}
+    for _,e in ipairs(free) do
+      local dx,dy=e.position.x-group[1].anchor.position.x,e.position.y-group[1].anchor.position.y
+      local fits=true
+      for _,entry in ipairs(group) do if not target(entry.anchor,dx,dy) then fits=false;break end end
+      if fits then shifts[#shifts+1]={dx,dy} end
+    end
+    if #shifts==1 then
+      for _,entry in ipairs(group) do
+        local a=entry.anchor
+        local to={x=a.position.x+shifts[1][1],y=a.position.y+shifts[1][2]}
+        moved[#moved+1]={slot=entry.slot,name=name,from={x=a.position.x,y=a.position.y},to=to}
+        a.position=to
+      end
+    else
+      lost=lost+#group
+    end
+  end
+  table.sort(moved,function(a,b) return a.slot<b.slot end)
+  return moved,lost
+end
+-- The sentence that tells the player which anchors followed.
+function M.reanchor_text(t,moved)
+  local slots,own={},false
+  for _,m in ipairs(moved) do if m.slot==0 then own=true else slots[#slots+1]=tostring(m.slot) end end
+  local parts={}
+  if #slots>0 then parts[#parts+1]=(#slots==1 and 'the anchor of slot ' or 'the anchors of slots ')..table.concat(slots,', ') end
+  if own then parts[#parts+1]='its own anchor as a slot template' end
+  local m=moved[1]
+  local dx,dy=m.to.x-m.from.x,m.to.y-m.from.y
+  local way={}
+  if dx~=0 then way[#way+1]=math.abs(dx)..(math.abs(dx)==1 and ' tile ' or ' tiles ')..(dx>0 and 'right' or 'left') end
+  if dy~=0 then way[#way+1]=math.abs(dy)..(math.abs(dy)==1 and ' tile ' or ' tiles ')..(dy>0 and 'down' or 'up') end
+  return '[Fabric] '..t.name..': '..table.concat(parts,' and ')..(#moved==1 and ' follows its object' or ' follow their objects')
+    ..' to where '..(#moved==1 and 'it was' or 'they were')..' moved ('..m.name..', '..table.concat(way,' and ')..').'
+end
 function M.compatible(host,slot,filler)
   if not slot or not M.anchor_exists(host,slot.anchor) then return false end
   if not filler or not filler.slot_eligible or not M.anchor_exists(filler,filler.slot_anchor) or M.has_slots(filler) then return false end
