@@ -114,10 +114,21 @@ lists them).
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
   or the chat. To find what is in the way, search by position without a radius: a radius search only finds
   objects centred on the spot and misses the roboport two tiles away that covers it.
-- Open, to be decided by Max: a change stitched into a template may not fit in another place that uses the
-  template (the Grid's roboport stands there). Today the work stops there and the player chooses: clear the spot
-  and Retry, or "Leave it there" (that object is then missing in that place). It never deletes what is in the way.
-  Not decided: whether it should go on by itself and show the place as a conflict instead of stopping.
+- A change stitched into a template may not fit in another place that uses the template (the Grid's roboport
+  stands there). The work then goes on by itself: the object is left out in that place, nothing is removed for
+  it, and the place shows it as a conflict: "No room" under the instance's changes, a message with a map link
+  that names what is in the way. Discarding that change builds the object once the spot is free, and is refused
+  with the reason while it is not. What lies outside every instance square has no change list and is tried again
+  with the next Stitch. (Max, 2026-11-30: *"do it"*, on the offer to carry on and show the conflict instead of
+  stopping.)
+
+**Slots**
+
+- A slot anchor means an object, not a spot. When the player moves that object, the anchor follows it at Stitch,
+  and the player is told. It follows only where it is clear which object is meant (all lost anchors of one kind
+  fit again after the same shift, or one lost anchor has one candidate); otherwise the row asks for a new anchor.
+  Max moved Bay spine's three stops 10 tiles and every slot went grey with "Commit or reselect the source
+  anchor". (Max, 2026-11-30: *"yes"*, on "make anchors follow their object")
 
 ## When Max names one oddity
 
@@ -167,5 +178,10 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   is marked.
 - Other mods keep invisible helper objects beside some objects (cybersyn2 combinators). They are not selectable
   and a blueprint does not capture them; counts and conflict checks skip what is not `selectable_in_game`.
+- A paste replaces a standing container by another kind of container (iron chest by wooden chest) without asking:
+  fast replace. "Is something in the way" must be tested before the paste, not read from its result.
+- `create_entity` by script ignores collisions; a test can build states no player can reach (a chest under a roboport).
+- Circuit settings and tags that the game or another mod adds to a built object later (a wired storage tank, a
+  cybersyn2 combinator) show up as "Changed" on the instance after the next Stitch. Known, not fixed.
 - A context reference may contain the template being edited (Bay spine shown inside Universal request contains
   Universal request): its ghosts then lie on the template's identical own objects, which is not a conflict.
