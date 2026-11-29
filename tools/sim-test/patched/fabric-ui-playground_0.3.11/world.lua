@@ -10,9 +10,7 @@ local function clear_preview_objects(entries)
   end
 end
 function M.clear(state)
-  for _,entity in pairs(state.preview_ghosts or {}) do
-    if entity.valid then entity.destroy() end
-  end
+  G.clear(state.preview_ghosts) -- shared with other drawers: never destroy a preview ghost directly
   state.preview_ghosts=nil
   clear_preview_objects(state.slot_preview_objects)
   clear_preview_objects(state.placement_preview_objects)
@@ -66,7 +64,7 @@ function M.highlight(player,state,id)
     local center,snapshot
     if state.workspace=='world' and state.camera_area then
       center=state.camera_area.center;snapshot=R.reference_snapshot(state.camera_area,ref)
-    elseif state.parent_template and ref.template_id then
+    elseif state.parent_template and ref.template_id and R.reference_display(state.parent_template,ref)=='ghost' then -- hidden means hidden, also under the pointer; a built one needs no ghosts
       center=state.parent_template.area.center;snapshot=S.transform(R.flatten(ref.template_id,ref.slot_assignments),ref)
     end
     if snapshot then state.preview_ghosts=G.show(demo.surface,snapshot,center,function(e) return not S.find(demo.surface,e,center) end) end

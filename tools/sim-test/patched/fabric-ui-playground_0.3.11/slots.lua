@@ -263,13 +263,35 @@ function M.pick(player,state,slot)
   local old=player.gui.screen.fabric_anchor_prompt;if old then old.destroy() end
   pcall(function() player.create_local_flying_text{text=(slot>0 and ('Slot '..slot) or 'Template')..' anchor: click an object of this template',create_at_cursor=true} end)
 end
+-- A click on the map can land on something that is not the template's own while an own object stands on the same
+-- spot: a preview ghost lying over it, an object of a reference or of the base grid. The player then means the
+-- own object, never the other one. *"wenn zwei Sachen auf der gleichen Stelle sind und eins davon ist der Preview,
+-- dann meine ich nie das Preview"* (Max, 2026-11-29)
+function M.own_under(t,entity)
+  if not entity or not entity.valid or not t or not t.area then return entity end
+  local area=t.area;local sf=runtime().store().collection_surface
+  if entity.surface~=sf then return entity end
+  local excluded=runtime().not_own(t)
+  local foreign=entity.type=='entity-ghost' or excluded[S.entity_key(entity)]
+  if not foreign then return entity end
+  local wanted=entity.type=='entity-ghost' and entity.ghost_name or entity.name
+  local best
+  for _,e in pairs(sf.find_entities_filtered{position=entity.position}) do
+    if e.valid and e.type~='entity-ghost' and e.name~='fabric-editor-power' and not excluded[S.entity_key(e)] and S.inside(e.position,area.edit_bounds) then
+      if e.name==wanted then return e end
+      best=best or e
+    end
+  end
+  return best or entity
+end
 function M.select(player,state,entity)
   local pick=state.anchor_pick;if not pick then return false end
   local t=runtime().template(pick.template_id)
+  entity=M.own_under(t,entity)
   if not entity or not entity.valid or entity.type=='entity-ghost' or entity.surface~=runtime().store().collection_surface or not S.inside(entity.position,t.area.edit_bounds) then
-    player.print('Choose a real entity inside this template.');return false
+    player.print('Nothing of this template stands there. Click an object of this template.');return false
   end
-  if t.area.excluded[S.entity_key(entity)] then player.print('Choose an entity owned by this template, not a reference.');return false end
+  if runtime().not_own(t)[S.entity_key(entity)] then player.print('That belongs to a reference or the base grid. Click an object of this template.');return false end
   local anchor={name=entity.name,position={x=entity.position.x-t.area.center.x,y=entity.position.y-t.area.center.y},direction=entity.direction}
   if pick.slot==0 then t.slot_anchor=anchor else t.slot_definitions[pick.slot].anchor=anchor end
   state.anchor_pick=nil;player.opened=nil

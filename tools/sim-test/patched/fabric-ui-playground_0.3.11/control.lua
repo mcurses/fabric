@@ -383,10 +383,14 @@ handle_click=function(e)
     elseif a=='fabric_settings' then settings.show(p)
     elseif a=='settings_close' then settings.close(p)
     elseif a=='settings_apply' then settings.apply(p);refresh(p,s)
-    elseif a=='ref_toggle' then
-      if s.parent_template then R.toggle_reference(p,s.parent_template,t.id);ui.refresh_rows(p,s) end
-    elseif a=='ref_toggle' then
-      if s.parent_template then R.toggle_reference(p,s.parent_template,t.id);ui.refresh_rows(p,s) end
+    elseif a=='ref_toggle' or a=='ref_built' then
+      -- The pointer rests on the row: drop its hover preview first, or a hidden reference stays on screen until
+      -- the pointer leaves.
+      if s.parent_template then
+        world.clear(s);s.highlight_id=nil
+        if a=='ref_built' then R.toggle_reference_built(p,s.parent_template,t.id) else R.toggle_reference(p,s.parent_template,t.id) end
+        ui.refresh_rows(p,s)
+      end
     elseif a=='toggle_underlay' then
       local template=s.parent_template
       if template then

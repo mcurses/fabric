@@ -208,6 +208,8 @@ local function live_excluded(area)
   for _,group in pairs(area.groups or {}) do for _,e in pairs(group.entities or {}) do if e.valid then keys[S.entity_key(e)]=true end end end
   area.excluded=keys
 end
+-- The keys of what stands in the template's area without being its own, read from what stands there now.
+function M.not_own(t) live_excluded(t.area);return t.area.excluded end
 function M.capture(t)
   t.capture_serial=(t.capture_serial or 0)+1
   if not t.area or not t.area.built then return S.copy(t.snapshot) end
@@ -299,14 +301,40 @@ local function place_origin(player,t)
   end
   area.origin_entities=placed
 end
+-- Does this object fit beside what stands there now, the way a player's own build would?
+local function fits_beside(sf,force,e,p)
+  return sf.can_place_entity{name=e.name,position=p,direction=e.direction or 0,force=force,
+    build_check_type=defines.build_check_type.manual}
+end
+-- Objects of a built reference that did not fit get a second look once the base grid stands: a signal of the
+-- reference that sits on a rail of the grid is refused while the grid is not there yet. What fits now is built
+-- and belongs to the reference's group (so it is never the template's own); the rest stays a ghost.
+local function settle_blocked(player,t)
+  local area=t.area;local sf=M.store().collection_surface
+  local left,left_ref,fit={},{},{}
+  for i,e in ipairs(area.blocked) do
+    local id=area.blocked_ref and area.blocked_ref[i];local group=id and area.groups and area.groups[id]
+    local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+    if group and fits_beside(sf,player.force,e,p) then
+      fit[id]=fit[id] or {};local c=S.copy(e);c.entity_number=#fit[id]+1;fit[id][#fit[id]+1]=c
+    else left[#left+1]=e;left_ref[#left]=id end
+  end
+  for id,entities in pairs(fit) do
+    for _,e in ipairs(S.place(sf,player.force,{entities=entities},area.center)) do
+      if e.valid then local group=area.groups[id];group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true end
+    end
+  end
+  area.blocked,area.blocked_ref=left,left_ref
+end
 function M.underlay(player,t,previews)
   local area=t.area;if not area then return end
   clear_underlay(area)
   if t.origin_id then
     if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
   end
+  if area.built and area.origin_entities and area.blocked and area.blocked[1] then settle_blocked(player,t) end
   if t.show_underlay~=false then
-    for _,ref in ipairs(t.children) do if ref.preview_only and not (area.hidden_refs or {})[ref.id] then
+    for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='ghost' then
       for _,ghost in ipairs(G.show(M.store().collection_surface,S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref),area.center)) do area.underlay[#area.underlay+1]=ghost end
     end end
   end
@@ -360,6 +388,11 @@ function M.center_for(t)
     x=x+w+32;row_height=math.max(row_height,h)
   end
 end
+-- Raised when the way an editor area is rendered changes what belongs to whom. An area built before that is
+-- rendered once more from the stored template, but only while it holds no unstitched edit.
+-- 1: a reference no longer takes over an own object identical to one of its own (before, such objects counted as
+--    the reference's, and the next Stitch deleted them from the template).
+local RENDER_REV=1
 function M.render_editor(player,t,own)
   if storage.fabric_job and not storage.fabric_job.in_task then queue{kind='editor',id=t.id,own=own};return end
   local area=t.area;if not area then return end
@@ -368,7 +401,7 @@ function M.render_editor(player,t,own)
   local was_dirty=own and (t.draft_dirty or (area.baseline and M.signature(own)~=area.baseline)) or false
   if not (storage.fabric_job and storage.fabric_job.prepared) then S.clear(sf,area.edit_bounds);floor(sf,area.edit_bounds,'refined-concrete') end
   clear_origin(area) -- rebuilt below by M.underlay, after the template's own parts
-  area.groups={};area.excluded={};area.blocked={}
+  area.groups={};area.excluded={};area.blocked={};area.blocked_ref={}
   -- Own objects a built reference pushed off their spot are kept aside (area.displaced) and put back here on every
   -- re-render; the references placed below take the spots they still need. So removing the reference, or showing it
   -- only as preview, brings the objects back. Stitch and Discard end it.
@@ -384,24 +417,38 @@ function M.render_editor(player,t,own)
   S.place(sf,player.force,draw,area.center)
   for _,ref in ipairs(t.children) do
     prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
-    for _,layer in ipairs((ref.preview_only or (area.hidden_refs or {})[ref.id]) and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
-      -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
-      -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
-      local snap=S.transform(layer.snapshot,ref);local refused={}
-      for _,e in ipairs(snap.entities or {}) do
-        local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
-        if not sf.can_place_entity{name=e.name,position=p,direction=e.direction or 0,force=player.force,
-          build_check_type=defines.build_check_type.manual} then
-          refused[p.x..','..p.y]=true;area.blocked[#area.blocked+1]=S.copy(e)
-        end
-      end
-      for _,e in ipairs(S.place(sf,player.force,snap,area.center,function(p) return not refused[p.x..','..p.y] end)) do
-        group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
-      end
+    -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
+    -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
+    -- Rails go first, of all its layers: a signal or a train stop only fits once its rail stands, and the rail
+    -- may come from another layer. Checking everything before anything was built refused every signal and station.
+    local snaps={}
+    for i,layer in ipairs(M.reference_display(t,ref)~='built' and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
+      snaps[i]=S.transform(layer.snapshot,ref)
     end
+    local function is_rail(e)
+      local proto=prototypes.entity[e.name];local kind=proto and proto.type or ''
+      return kind:find('rail',1,true)~=nil and not kind:find('signal',1,true)
+    end
+    for pass=1,2 do for _,snap in ipairs(snaps) do
+      local part=S.copy(snap);local kept={}
+      for _,e in ipairs(part.entities or {}) do if is_rail(e)==(pass==1) then
+        local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+        -- The same object already stands on the spot (the template has its own copy): nothing to build and no
+        -- conflict. Pasting over it would hand the template's own object to the reference (the game allows
+        -- building an inserter over an identical one), and the next Stitch would delete it from the template.
+        local same=sf.find_entity(e.name,p)
+        if same and same.direction==(e.direction or 0) then -- stays the template's own
+        elseif fits_beside(sf,player.force,e,p) then kept[#kept+1]=e
+        else area.blocked[#area.blocked+1]=S.copy(e);area.blocked_ref[#area.blocked]=ref.id end
+      end end
+      part.entities=kept
+      if kept[1] then for _,e in ipairs(S.place(sf,player.force,part,area.center)) do
+        group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
+      end end
+    end end
     area.groups[ref.id]=group
   end
-  area.built=true
+  area.built=true;area.render_rev=RENDER_REV
   -- Normalize the original snapshot through the engine once for stable comparison.
   if not own or not area.baseline then
     local normalized, observed=S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded)
@@ -429,7 +476,10 @@ function M.render_editor(player,t,own)
   if player.surface==sf and S.inside(player.position,area.edit_bounds) then M.underlay(player,t) else clear_underlay(area) end
 end
 function M.ensure_area(player,t)
-  if t.area then return t.area end
+  if t.area then
+    if t.area.built and t.area.render_rev~=RENDER_REV and not storage.fabric_job and not t.draft_dirty and not M.check_dirty(t) then M.render_editor(player,t) end
+    return t.area
+  end
   local sf=M.store().collection_surface
   local center=M.center_for(t)
   local edit=box(center,t.width,t.height,t.padding)
@@ -1929,17 +1979,37 @@ function M.add_reference(player,state,template_id,position,transform)
   else table.insert(target.items,math.min(index or (#target.items+1),#target.items+1),ref);M.rebuild_world(player) end
   return ref
 end
--- Show or hide one reference in the editor. Display only: the template and its references stay as they are.
+-- How one reference is drawn in the editor: 'built', 'ghost' or 'hidden'. Display only: the template and its
+-- references stay as they are, nothing here is a change to stitch. A reference added "Only as Preview" is drawn as
+-- ghosts and a contained one is built, unless the player switched it for now (area.ref_as); hiding wins over both.
+function M.reference_display(t,ref)
+  local area=t.area;if not area then return ref.preview_only and 'ghost' or 'built' end
+  if (area.hidden_refs or {})[ref.id] then return 'hidden' end
+  return (area.ref_as or {})[ref.id] or (ref.preview_only and 'ghost' or 'built')
+end
 function M.reference_hidden(t,id) return t.area and (t.area.hidden_refs or {})[id] or false end
+local function redraw_reference(player,t,ref,before)
+  -- Building or unbuilding a reference re-renders the template; between two ghost states the underlay is enough.
+  if before=='built' or M.reference_display(t,ref)=='built' then M.render_editor(player,t,M.capture(t)) else M.underlay(player,t) end
+end
+local function child(t,id) for _,ref in ipairs(t.children) do if ref.id==id then return ref end end end
 function M.toggle_reference(player,t,id)
-  local area=t.area;if not area then return end
-  for _,ref in ipairs(t.children) do
-    if ref.id==id then
-      area.hidden_refs=area.hidden_refs or {};area.hidden_refs[id]=not area.hidden_refs[id] or nil
-      if ref.preview_only then M.underlay(player,t) else M.render_editor(player,t,M.capture(t)) end
-      return
-    end
-  end
+  local area=t.area;local ref=area and child(t,id);if not ref then return end
+  local before=M.reference_display(t,ref)
+  area.hidden_refs=area.hidden_refs or {};area.hidden_refs[id]=not area.hidden_refs[id] or nil
+  redraw_reference(player,t,ref,before)
+end
+-- Switch one reference between really built and ghosts, for as long as the player wants to look at it that way.
+function M.toggle_reference_built(player,t,id)
+  local area=t.area;local ref=area and child(t,id);if not ref then return end
+  local before=M.reference_display(t,ref)
+  area.hidden_refs=area.hidden_refs or {};area.hidden_refs[id]=nil -- asking for built or ghosts also shows it
+  area.ref_as=area.ref_as or {}
+  local natural=ref.preview_only and 'ghost' or 'built'
+  local now=before=='hidden' and 'ghost' or area.ref_as[id] or natural -- hidden: the button is not pressed, a click builds
+  local want=now=='built' and 'ghost' or 'built'
+  area.ref_as[id]=want~=natural and want or nil
+  redraw_reference(player,t,ref,before)
 end
 function M.remove_reference(player,state,id)
   local target=state.workspace=='collection' and state.parent_template or state.camera_area

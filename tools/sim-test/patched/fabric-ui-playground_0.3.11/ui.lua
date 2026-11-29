@@ -270,6 +270,8 @@ local function create_row(player,item)
     grip.drag_target=row
     local show=contents.add{type='sprite-button',name='show',sprite='fabric-ui-eye',style='tool_button',tags={action='ref_toggle',id=item.id}}
     show.style.size=28;show.style.margin=0;show.visible=false
+    local built=contents.add{type='sprite-button',name='built',sprite='utility/ghost_cursor',style='tool_button',tags={action='ref_built',id=item.id}}
+    built.style.size=28;built.style.margin=0;built.visible=false
     local remove=components.reference_remove(contents,{name="remove",
       tags={action="remove", id=item.id}, tooltip="Remove "..item.name})
     remove.style.margin=0
@@ -352,14 +354,23 @@ function M.refresh_rows(player,state)
     local count=overrides.count(item)
     local label=player.gui.screen[row_name(item.id)].contents.item_name
     label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](Preview)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
-    local eye=row.contents.show;local t=state.parent_template
-    if eye then
+    local eye=row.contents.show;local built=row.contents.built;local t=state.parent_template
+    if eye and built then
+      -- Two display switches per reference in the template editor: shown or hidden, and built or ghosts. They take
+      -- their room from the drag grip (60) and the name, so the row keeps its width.
       local shown_here=state.workspace=='collection' and t and not item.placement_draft and not item.neighbor and not item.origin and true or false
-      local hidden=shown_here and runtime.reference_hidden(t,item.id)
-      eye.visible=shown_here;row.contents.grip.style.width=shown_here and 28 or 60
+      local display=shown_here and runtime.reference_display(t,item) or nil
+      local hidden=display=='hidden'
+      eye.visible=shown_here;built.visible=shown_here
+      row.contents.grip.style.width=shown_here and 28 or 60;label.style.width=shown_here and NAME_WIDTH-32 or NAME_WIDTH
       eye.sprite=hidden and 'utility/close_black' or 'fabric-ui-eye'
       eye.tooltip=hidden and (item.name..' is hidden. Click to show it.') or ('Hide '..item.name..' in this editor. The reference stays part of the template.')
-      if hidden then label.caption=label.caption..' [color=0.6,0.6,0.6](hidden)[/color]' end
+      built.toggled=display=='built'
+      built.tooltip=display=='built' and (item.name..' is really built here, so the game shows its helpers. Click to show it as ghosts.'..(item.preview_only and ' It stays a preview: not part of the template.' or ''))
+        or (item.name..(display=='hidden' and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real.'..(item.preview_only and ' It stays a preview: not part of the template.' or ' It stays part of the template.'))
+      if hidden then label.caption=label.caption..' [color=0.6,0.6,0.6](hidden)[/color]'
+      elseif display=='built' and item.preview_only then label.caption=label.caption..' [color=0.6,0.6,0.6](built for now)[/color]'
+      elseif display=='ghost' and not item.preview_only then label.caption=label.caption..' [color=0.6,0.6,0.6](as ghosts)[/color]' end
     end
     label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches").."\nClick to locate and inspect"
   end
