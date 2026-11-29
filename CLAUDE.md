@@ -40,6 +40,17 @@ lists them).
 - Edits are built at once. A template editor that shows the player's own edit as a ghost is broken.
 - Previews (slot previews, "Only as Preview" references) are visible as ghosts, never part of the template, never
   counted as "contains".
+- Whatever is shown beside the template (the base grid under it, a reference, a preview) can be switched off and on
+  with one click, per reference with the eye on its row. Showing or hiding is display only: it is not a change, and
+  the reference stays part of the template. *"If I reference a template, I want a simple toggle to show and hide it."*
+  (Max, 2026-11-29)
+- Everything of the base grid under a template can be removed and built over by the player: poles, roboports,
+  radars, rail signals, whatever reaches into the template. What he builds there is the template's own, also when
+  it is the same kind of object. Grid parts he removed come back with the next re-render where the spot is free;
+  his own objects are never replaced by them. *"die muss ich regelmäßig überschreiben, um damit zu bauen … nicht nur
+  Poles … die, die ins Grid reinragen"* (Max, 2026-11-29)
+- What is "not the template's own" is decided from the objects that stand there now (`live_excluded` in
+  `runtime.lua`), never from a remembered list of name and position: a stale entry hides an own object built later.
 
 **Windows**
 
@@ -49,12 +60,22 @@ lists them).
 - Every pop-up belongs to the Edit window and to what it shows. When that closes or shows something else, all its
   pop-ups close and a running pick ends (`close_children` in `control.lua`). A new pop-up is added to that list.
 - Controls stay inside their row and window at every UI scale.
+- A row's width is set in two places: where it is built (`ui.lua`) and in the tuning pass that runs after
+  (`slot_tuning.lua`), and the tuning pass wins. A control added to a row needs its room in both; the slot preview's
+  Edit button stuck out of the window through two packages because only the first was changed.
+- A toggle shows its state: pressed in while on, and its tooltip says what is shown and what a click does.
 
 **The work queue**
 
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip.
+- Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
+  or the chat. To find what is in the way, search by position without a radius: a radius search only finds
+  objects centred on the spot and misses the roboport two tiles away that covers it.
+- Open, to be decided by Max: a change stitched into a template may not fit in another place that uses the
+  template (the Grid's roboport stands there). Today the work stops there until the player clears the spot and
+  presses Retry. It never deletes what is in the way.
 
 ## When Max names one oddity
 
@@ -88,3 +109,6 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - An underground belt's in/out side is its `type` field in the blueprint entity; drop it and the belt flips.
 - `require` works only while `control.lua` loads; a debug command cannot `require` a module.
 - A headless server crashes when a mod moves a logged-out player who owns a character into the editor.
+- A rail ramp or rail support reads `minable == false` while elevated rails rest on it, although robots remove
+  them in the right order. Test the entity's own `minable_flag` before refusing to remove one.
+- `find_entities_filtered{position=p}` finds what covers p; with `radius` it finds what is centred near p.
