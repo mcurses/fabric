@@ -132,13 +132,15 @@ function M.layers(id,seen,assignments)
   for _,layer in ipairs(Slots.layers(t,assignments,seen)) do out[#out+1]=layer end
   seen[id]=nil;return out
 end
-function M.depends(id,target,seen)
+-- Whether template `id` is built from `target`. A reference shown only as a preview is a building aid in
+-- the editor, not a part: it counts only when `previews` is set (to find the editors that draw `target`).
+function M.depends(id,target,seen,previews)
   if id==target then return true end
   seen=seen or {};if seen[id] then return false end;seen[id]=true
-  for _,ref in ipairs(M.template(id).children) do
-    if M.depends(ref.template_id,target,seen) then return true end
-    for _,filler in pairs(ref.slot_assignments or {}) do if M.depends(filler,target,seen) then return true end end
-  end
+  for _,ref in ipairs(M.template(id).children) do if previews or not ref.preview_only then
+    if M.depends(ref.template_id,target,seen,previews) then return true end
+    for _,filler in pairs(ref.slot_assignments or {}) do if M.depends(filler,target,seen,previews) then return true end end
+  end end
   return false
 end
 function M.flatten(id,assignments)
@@ -300,6 +302,35 @@ function M.underlay(player,t,previews)
   for _,layer in ipairs(Slots.author_layers(t,previews)) do
     for _,ghost in ipairs(G.show(M.store().collection_surface,layer.snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
   end
+  M.preview_conflicts(t)
+end
+-- A preview shows what will stand next to this template in the world. Where one of the template's own objects
+-- sits on a spot a previewed object needs, both cannot be built: mark the object red and count it.
+function M.preview_conflicts(t)
+  local area=t.area;if not area then return 0 end
+  for _,mark in ipairs(area.conflict_marks or {}) do if mark.valid then mark.destroy() end end
+  area.conflict_marks={};area.conflict_count=0
+  if not next(area.underlay or {}) then return 0 end
+  local sf=M.store().collection_surface
+  local function key(e) return e.name..'@'..e.position.x..','..e.position.y end
+  local origin={};for _,e in pairs(area.origin_entities or {}) do if e.valid then origin[key(e)]=true end end
+  local seen={}
+  for _,ghost in ipairs(area.underlay) do
+    if ghost.valid and not sf.can_place_entity{name=ghost.ghost_name,position=ghost.position,direction=ghost.direction,
+      force='player',build_check_type=defines.build_check_type.manual} then
+      for _,e in pairs(sf.find_entities_filtered{area=ghost.bounding_box}) do
+        local id=key(e)
+        if e.type~='entity-ghost' and e.type~='character' and not origin[id] and not seen[id]
+          and not (e.name==ghost.ghost_name and e.position.x==ghost.position.x and e.position.y==ghost.position.y) then
+          seen[id]=true;area.conflict_count=area.conflict_count+1
+          local box=e.bounding_box
+          area.conflict_marks[#area.conflict_marks+1]=rendering.draw_rectangle{color={1,0.2,0.15},width=4,
+            left_top=box.left_top,right_bottom=box.right_bottom,surface=sf}
+        end
+      end
+    end
+  end
+  return area.conflict_count
 end
 function M.center_for(t)
   if M.store().catalog_compacted then
@@ -344,6 +375,12 @@ function M.render_editor(player,t,own)
     area.review_observed=nil
   end
   t.draft_dirty=was_dirty
+  -- A built reference takes the spots it needs; the template's own objects standing there are gone. Say so.
+  if own and next(area.excluded) then
+    local lost=#(own.entities or {})-#(S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded).entities or {})
+    if lost>0 then player.print('[Fabric] A built reference replaced '..lost..(lost==1 and ' object' or ' objects')..' of '..t.name
+      ..'; they now count as deleted. "Discard Changes" brings them back. To only see a template while building, reference it with "Only as Preview".') end
+  end
   if player.surface==sf and S.inside(player.position,area.edit_bounds) then M.underlay(player,t) else clear_underlay(area) end
 end
 function M.ensure_area(player,t)
@@ -1756,7 +1793,7 @@ function M.commit(player,t,own_override,library_source)
       and previous.slot_eligible==(t.slot_eligible or false) and stable(previous.slot_anchor)==stable(t.slot_anchor)
   local drafts={}
   if not unchanged then
-    for _,other in ipairs(M.catalog()) do if other~=t and other.area and M.depends(other.id,t.id) then drafts[other.id]=M.capture(other) end end
+    for _,other in ipairs(M.catalog()) do if other~=t and other.area and M.depends(other.id,t.id,nil,true) then drafts[other.id]=M.capture(other) end end
   end
   local published_version=unchanged and t.version or t.version+1
   if library_source then
@@ -1971,7 +2008,7 @@ end
 function M.refresh_metadata(player,t)
   M.store().preview_cache={};M.store().slot_revision=(M.store().slot_revision or 0)+1
   for _,other in ipairs(M.catalog()) do
-    if other.area and M.depends(other.id,t.id) then local own=M.capture(other);M.render_editor(player,other,own) end
+    if other.area and M.depends(other.id,t.id,nil,true) then local own=M.capture(other);M.render_editor(player,other,own) end
   end
   M.rebuild_world(player)
 end

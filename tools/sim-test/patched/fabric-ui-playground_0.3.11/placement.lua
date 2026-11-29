@@ -248,6 +248,14 @@ function M.picker(player,state,slot)
   else
     panel.auto_center=true
   end
+  -- Belongs to the Edit Instance / Edit Template window: open right beside it (left of it at the screen edge).
+  local root=player.gui.screen.fabric_ui_playground
+  if slot and root and root.visible then
+    local scale=player.display_scale;local width=player.display_resolution.width
+    local x=root.location.x+428*scale
+    if x+368*scale>width then x=math.max(0,root.location.x-368*scale) end
+    panel.auto_center=false;panel.location={x=x,y=root.location.y}
+  end
   panel.search.focus()
 end
 function M.pick(player,state,index)

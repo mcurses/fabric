@@ -45,7 +45,7 @@ function M.show(player,state)
     if existing then existing.destroy() end
     return
   end
-  if existing and existing.tags.version==8 and existing.tags.complete then
+  if existing and existing.tags.version==8 and existing.tags.complete and existing.edit_here then
     pcall(function() existing.children[1].children[1].sprite="fabric-ui-brand" end)
     M.apply_tuning(player,state)
     sync_build_mode(player)
@@ -71,10 +71,10 @@ function M.show(player,state)
   title.style.horizontally_stretchable=true
   title.add{type="sprite-button",sprite="utility/close",style="close_button",tags={action="fabric_controls_close"}}
   for _,spec in ipairs({
-    {"Library"},{"View Template Library","library"},{"+ Sew new Template","template_new"},{"Edit"},{"Edit on Map","edit_current"},{"Settings"},{"Fabric Settings","fabric_settings"},
+    {"Library"},{"View Template Library","library"},{"+ Sew new Template","template_new"},{"Edit"},{"Edit on Map","edit_current","edit_here"},{"Settings"},{"Fabric Settings","fabric_settings"},
   }) do
     if not spec[2] then panel.add{type="label",caption=spec[1],style="caption_label"}.style.top_margin=8 else
-    local button=panel.add{type="button",caption=spec[1],tags={action=spec[2]}}
+    local button=panel.add{type="button",name=spec[3],caption=spec[1],tags={action=spec[2]},raise_hover_events=spec[3]~=nil}
     button.style.width=206; button.style.height=32
     end
   end
@@ -174,6 +174,27 @@ function M.instance_status(player,state)
   panel.subject.caption=cell and ((cell.icon and ('[img='..cell.icon..'] ') or '')..cell.name) or 'No Instance'
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}
+  -- The button lives in the left Fabric panel, named after what it opens; here only while that panel is closed.
+  local side=player.gui.screen.fabric_ui_controls
+  local here=side and side.visible and side.edit_here
+  if here then
+    here.caption=cell and ('Edit '..cell.name) or 'Create instance here'
+    here.tags=panel.edit.tags
+  end
+  panel.edit.visible=not here
+  if not panel.conflicts then
+    local conflicts=panel.add{type='label',name='conflicts',caption=''}
+    conflicts.style.single_line=false;conflicts.style.maximal_width=220
+  end
+  if template and game.tick%90==0 then
+    local fine,why=pcall(runtime.preview_conflicts,template)
+    if not fine and state.conflict_error~=why then state.conflict_error=why;log('[Fabric] preview conflicts: '..tostring(why)) end
+  end
+  local count=template and template.area and template.area.conflict_count or 0
+  panel.conflicts.visible=count>0
+  panel.conflicts.caption='[color=1,0.35,0.3]'..count..(count==1 and ' object overlaps' or ' objects overlap')..' a preview (marked red)[/color]'
+  local ok,err=pcall(components.meta_tabs,player,state,runtime.template) -- never stops the game
+  if not ok and state.tabs_error~=err then state.tabs_error=err;log('[Fabric] open templates: '..tostring(err)) end
   -- Left of the game's right-hand column (research, shortcuts, minimap), at the top. Below the minimap is where the
   -- game shows the panel of the object under the cursor; a frame there covers it.
   panel.location={x=math.max(0,player.display_resolution.width-(248+268)*player.display_scale),y=0}

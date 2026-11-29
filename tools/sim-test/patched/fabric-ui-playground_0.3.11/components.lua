@@ -61,6 +61,27 @@ function M.meta_bar(player)
   sample.style.height=28; sample.style.padding=4
   return bar
 end
+-- Tabs of the templates opened in this session: click switches to that template's editor, x drops the tab.
+function M.meta_tabs(player,state,template_of)
+  local bar=M.meta_bar(player)
+  local current=state.workspace=='collection' and state.parent_template and state.parent_template.id
+  local list,parts={},{tostring(current)}
+  for _,id in ipairs(state.open_templates or {}) do
+    local t=template_of(id)
+    if t then list[#list+1]=t;parts[#parts+1]=id..':'..t.name..':'..tostring(t.icon) end
+  end
+  local signature=table.concat(parts,'|')
+  if bar.open_templates and bar.open_templates.tags.signature==signature then return end
+  if bar.open_templates then bar.open_templates.destroy() end
+  local tabs=bar.add{type='flow',name='open_templates',direction='horizontal',tags={signature=signature}}
+  tabs.style.vertical_align='center';tabs.style.left_margin=12;tabs.style.horizontal_spacing=2
+  for _,t in ipairs(list) do
+    local button=tabs.add{type='button',caption=(t.icon and ('[img='..t.icon..'] ') or '')..t.name,toggled=t.id==current,
+      tags={action='library_select',id=t.id},tooltip='Switch to '..t.name}
+    button.style.height=28;button.style.padding=4;button.style.minimal_width=0
+    M.reference_remove(tabs,{tags={action='tab_close',id=t.id},tooltip='Close this tab (the template stays in the library)'}).style.right_margin=6
+  end
+end
 function M.sample_action(player,spec)
   local button=M.meta_bar(player).sample_edits
   button.visible=spec~=nil

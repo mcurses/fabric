@@ -256,6 +256,13 @@ handle_click=function(e)
   if not p or not participates(p) then return end
   safe(p,function()
     local s=state(p);local t=e.command or e.element.tags
+    if t.action and not e.command then pcall(function() -- what was clicked, for reading a test session afterwards
+      local el=e.element;local caption=el and el.valid and type(el.caption)=='string' and el.caption or ''
+      log('[Fabric click] tick '..game.tick..' '..t.action..' "'..caption..'" '..helpers.table_to_json(t):sub(1,240)
+        ..' in '..tostring(s.workspace)..(s.parent_template and (' template "'..s.parent_template.name..'"') or '')
+        ..(s.camera_area and s.camera_area.name and (' instance "'..s.camera_area.name..'"') or '')
+        ..' mode '..tostring(R.store().build_mode))
+    end) end
     ui.raise_rows(p,s)
     local job=storage.fabric_job
     if job and not job.executing then return end
@@ -414,7 +421,10 @@ handle_click=function(e)
       R.remove_reference(p,s,t.id);sync(p,s);ui.refresh_rows(p,s)
     elseif a=='tuning' then ui.show_tuning(p,s)
     elseif a=='tune' then ui.adjust(p,s,e.element)
-    elseif a=='close' then if s.placement then placement.close(p,s) end;s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;s.drag=nil;s.location=p.gui.screen[ui.root].location;world.clear(s);ui.close(p)
+    elseif a=='tab_close' then
+      for i,id in ipairs(s.open_templates or {}) do if id==t.id then table.remove(s.open_templates,i);break end end
+    elseif a=='close' then if s.placement then placement.close(p,s) end
+      local picker=p.gui.screen.fabric_template_picker;if picker then picker.destroy() end;s.slot_picker=nil;s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;s.drag=nil;s.location=p.gui.screen[ui.root].location;world.clear(s);ui.close(p)
     end
     ui.raise_rows(p,s)
   end)

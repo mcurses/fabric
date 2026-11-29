@@ -100,6 +100,10 @@ function M.catalog(player,state) M.attach(player,state);return R.catalog() end
 function M.source_template(player,state,item) return item.template_id and R.template(item.template_id) end
 function M.focus_template(player,state,id)
   local db=M.attach(player,state);local t=assert(R.template(id));local area=R.ensure_area(player,t)
+  -- Templates worked on in this session stay as tabs in the top bar, newest last, at most six.
+  state.open_templates=state.open_templates or {}
+  local known=false;for _,open in ipairs(state.open_templates) do if open==id then known=true end end
+  if not known then state.open_templates[#state.open_templates+1]=id;if #state.open_templates>6 then table.remove(state.open_templates,1) end end
   world.clear(state)
   view(player,db,area.center,db.collection_surface);player.zoom=0.35
   M.select_camera(player,state);return true

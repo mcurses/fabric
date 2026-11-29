@@ -297,8 +297,9 @@ local function create_row(player,item)
         local active=Slots.anchor_exists(host,slot.anchor)
         if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
         local picker=line.add{type='button',caption=names[selected],enabled=active,raise_hover_events=true,tags={action='slot_open',id=item.id,slot=i}}
-        picker.style.width=246;picker.style.horizontal_align='left'
-        line.add{type='sprite-button',sprite='utility/close',style='tool_button',enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip='Empty this slot'}.style.size=28
+        picker.style.width=222;picker.style.horizontal_align='left'
+        line.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',enabled=assignment~=nil,tags={action='library_select',id=assignment},tooltip='Edit this template'}.style.size=28
+        components.reference_remove(line,{enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip='Empty this slot'})
       end
       if item.pending_slots then local apply=slots.add{type='button',caption='Apply',tags={action='slot_apply',id=item.id}};apply.style.width=348;apply.style.height=36;apply.style.top_margin=8 end
     end
@@ -448,7 +449,8 @@ function M.build(player, state)
         contents.style.width=380;contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
         local icon=contents.add{type='sprite',name='preview_icon',sprite=preview.icon or 'item/blueprint',raise_hover_events=true,tags={preview_anchor=i}};icon.style.size=28
         local name=contents.add{type='label',name='slot_label',caption=preview.name,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
-        name.style.width=328;name.style.single_line=true
+        name.style.width=296;name.style.single_line=true
+        contents.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',tags={action='library_select',id=preview.id},tooltip='Edit this template'}.style.size=28
         components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
       end
     end
