@@ -360,6 +360,9 @@ local cybersyn_children={
 local function cybersyn_private_wires(entity)
   if entity.name~='cybersyn2-combinator' or not script.active_mods.cybersyn2
     or not (remote.interfaces.things and remote.interfaces.things.get_children) then return nil end
+  -- Ramps and supports cannot be mined while elevated rails rest on them; robots take the rails first. Marking them
+  -- is safe, so "not minable right now" is no reason to refuse (only the entity's own minable flag is).
+  ['rail-ramp']=true,['rail-support']=true,
   -- Things owns these exact children and removes them in its native mining
   -- handler. A different child or any external helper wire is protected.
   local err,children=remote.call('things','get_children',entity)
@@ -404,7 +407,7 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   -- and that holds nothing (checked below).
   local named = explicit and entity.can_be_destroyed()
   if not (removable[entity.type] or native_policy or instant_policy or direct or named)
-    or not (entity.minable or (instant_rail and entity.minable_flag)) then
+    or not (entity.minable or ((instant_rail or native_rail) and entity.minable_flag)) then
     return native and 'its prototype has no verified Fabric deconstruction policy' or 'Instant build cannot remove this kind of object (switch Instant build off and robots can)'
   end
   if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
