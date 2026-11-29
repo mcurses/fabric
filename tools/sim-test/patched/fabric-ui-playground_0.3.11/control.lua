@@ -68,6 +68,24 @@ local function sandbox(p)
   if p.controller_type~=defines.controllers.editor then p.set_controller{type=defines.controllers.editor} end
   game.tick_paused=false
 end
+-- Every window opened from the Edit window belongs to it and to the template or instance it shows. When the Edit
+-- window closes, or shows something else, all of them close and a running anchor pick ends. One rule, one place.
+local function close_children(p,s)
+  if s.placement then placement.close(p,s) end
+  placement_editor.close(p,s);usages.close(p)
+  if p.gui.screen[review.panel_name] then review.close(p,s) end
+  for _,name in ipairs{placement.name,'fabric_template_picker','fabric_position_picker',metadata.name,metadata.category_name,'fabric_remove_confirm'} do
+    local panel=p.gui.screen[name];if panel and panel.valid then panel.destroy() end
+  end
+  s.slot_picker=nil
+  if s.anchor_pick then Slots.cancel(p,s) end
+end
+local function shown(p,s)
+  local root=p.gui.screen[ui.root]
+  if not (root and root.valid and root.visible) then return nil end
+  local target=s.workspace=='collection' and s.parent_template or s.camera_area
+  return (s.workspace or '')..':'..tostring(target and target.id)
+end
 local function open_editor(p,s)
   s.pending_order=nil;s.pending_neighbors=nil;s.pending_slots=nil;s.drag=nil;world.clear(s)
   if not R.store().attached then sandbox(p) end
@@ -301,7 +319,7 @@ handle_click=function(e)
       end
       return
     end
-    local a=t.action
+    local a=t.action;local before=shown(p,s)
     if a=='neighbor_defaults' then R.neighbors();R.rebuild_world(p);R.store().neighbor_ui_revision=1
     elseif a=='cleanup_templates' then
       placement.close(p,s);world.clear(s);ui.close(p);s.override_selected=nil;s.reviewing_parent=nil;s.pending_slots=nil;s.pending_order=nil
@@ -430,6 +448,7 @@ handle_click=function(e)
     elseif a=='close' then if s.placement then placement.close(p,s) end
       local picker=p.gui.screen.fabric_template_picker;if picker then picker.destroy() end;s.slot_picker=nil;s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;s.drag=nil;s.location=p.gui.screen[ui.root].location;world.clear(s);ui.close(p)
     end
+    if before and shown(p,s)~=before then close_children(p,s) end
     ui.raise_rows(p,s)
   end)
 end
@@ -544,7 +563,7 @@ events.on_event(defines.events.on_gui_location_changed,function(e)
 end)
 events.on_event(defines.events.on_player_changed_surface,function(e)
   local p=game.get_player(e.player_index);local s=storage.players and storage.players[p.index]
-  if s and s.snapshot_schema then safe(p,function() if W.sync(p,s) then ui.close(p) end end) end
+  if s and s.snapshot_schema then safe(p,function() if W.sync(p,s) then close_children(p,s);ui.close(p) end end) end
 end)
 events.on_event(defines.events.on_lua_shortcut,function(e)
   if e.prototype_name=='fabric-ui-library' then
