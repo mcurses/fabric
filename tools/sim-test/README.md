@@ -67,3 +67,10 @@ path='vis/x.png'}"` writes what that window shows to its `script-output/vis/`.
 `./play-package.sh ORIGINAL.zip MOD_SOURCE_DIR TARGET_DIR` unpacks a test package into TARGET_DIR (which must not
 exist), swaps in the changed Fabric source as the mod zip and rewrites the checksums. The original is not touched.
 Start it like the original: `bash TARGET_DIR/play.command`.
+
+A fourth argument takes the player's work along: the folder of the package played last (its newest save, an
+autosave too if that is the newest) or a save file. The script prints which save it took and from when. The new package then starts from that save, so templates changed while testing are
+kept from package to package; the original start save stays beside it as `*-original.zip`.
+
+To test against that state headless, pack `mods/` and the one save into a zip with a single top folder and pass it
+as `--package`; the fresh test package no longer has the templates the player has built since.
