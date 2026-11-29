@@ -302,8 +302,8 @@ local function create_row(player,item)
         if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
         local picker=line.add{type='button',caption=names[selected],enabled=active,raise_hover_events=true,tags={action='slot_open',id=item.id,slot=i}}
         picker.style.width=222;picker.style.horizontal_align='left'
-        line.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',enabled=assignment~=nil,tags={action='library_select',id=assignment},tooltip='Edit this template'}.style.size=28
-        components.reference_remove(line,{enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip='Empty this slot'})
+        line.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',enabled=assignment~=nil,tags={action='library_select',id=assignment},tooltip=assignment and 'Edit this template' or 'Nothing is chosen for this slot yet, so there is no template to edit'}.style.size=28
+        components.reference_remove(line,{enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip=assignment and 'Empty this slot' or 'This slot is already empty'})
       end
       if item.pending_slots then local apply=slots.add{type='button',caption='Apply',tags={action='slot_apply',id=item.id}};apply.style.width=348;apply.style.height=36;apply.style.top_margin=8 end
     end
@@ -353,7 +353,7 @@ function M.refresh_rows(player,state)
     update_slot_badges(row,item,host)
     local count=overrides.count(item)
     local label=player.gui.screen[row_name(item.id)].contents.item_name
-    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](Preview)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
+    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
     local eye=row.contents.show;local built=row.contents.built;local t=state.parent_template
     if eye and built then
       -- Two display switches per reference in the template editor: shown or hidden, and built or ghosts. They take
@@ -364,15 +364,17 @@ function M.refresh_rows(player,state)
       eye.visible=shown_here;built.visible=shown_here
       row.contents.grip.style.width=shown_here and 28 or 60;label.style.width=shown_here and NAME_WIDTH-32 or NAME_WIDTH
       eye.sprite=hidden and 'utility/close_black' or 'fabric-ui-eye'
-      eye.tooltip=hidden and (item.name..' is hidden. Click to show it.') or ('Hide '..item.name..' in this editor. The reference stays part of the template.')
+      -- A row says two different things and each has one place. Whether the reference belongs to the template
+      -- (stored by Stitch, placed in the World) is the one word behind its name. How it is shown here is told by
+      -- the two buttons alone: no second word for it behind the name.
+      local belongs=item.preview_only and 'It is not part of this template: Stitch does not store it.' or 'It is part of this template, however it is shown.'
+      eye.tooltip=hidden and (item.name..' is hidden here. Click to show it. '..belongs) or (item.name..' is shown here. Click to hide it. '..belongs)
       built.toggled=display=='built'
-      built.tooltip=display=='built' and (item.name..' is really built here, so the game shows its helpers. Click to show it as ghosts.'..(item.preview_only and ' It stays a preview: not part of the template.' or ''))
-        or (item.name..(display=='hidden' and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real.'..(item.preview_only and ' It stays a preview: not part of the template.' or ' It stays part of the template.'))
-      if hidden then label.caption=label.caption..' [color=0.6,0.6,0.6](hidden)[/color]'
-      elseif display=='built' and item.preview_only then label.caption=label.caption..' [color=0.6,0.6,0.6](built for now)[/color]'
-      elseif display=='ghost' and not item.preview_only then label.caption=label.caption..' [color=0.6,0.6,0.6](as ghosts)[/color]' end
+      built.tooltip=display=='built' and (item.name..' is really built here, so the game shows its helpers. Click to show it as ghosts. '..belongs)
+        or (item.name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)
+      if hidden then label.caption='[color=0.55,0.55,0.55]'..label.caption..'[/color]' end
     end
-    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches").."\nClick to locate and inspect"
+    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
   end
   for _, element in pairs(player.gui.screen.children) do
     if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end

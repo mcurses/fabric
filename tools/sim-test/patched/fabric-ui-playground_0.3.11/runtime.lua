@@ -1999,7 +1999,7 @@ function M.add_reference(player,state,template_id,position,transform)
   return ref
 end
 -- How one reference is drawn in the editor: 'built', 'ghost' or 'hidden'. Display only: the template and its
--- references stay as they are, nothing here is a change to stitch. A reference added "Only as Preview" is drawn as
+-- references stay as they are, nothing here is a change to stitch. A reference added as "not part of this template" is drawn as
 -- ghosts and a contained one is built, unless the player switched it for now (area.ref_as); hiding wins over both.
 function M.reference_display(t,ref)
   local area=t.area;if not area then return ref.preview_only and 'ghost' or 'built' end
