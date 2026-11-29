@@ -199,9 +199,19 @@ function M.signature(snapshot)
   for _,tile in ipairs(snapshot.tiles or {}) do parts[#parts+1]='tile:'..stable(tile) end
   table.sort(parts);return table.concat(parts,'\n')
 end
+-- The objects that are not the template's own (origin grid, built references) are found by key. The player may remove
+-- or replace any of them in the editor, so the keys are rebuilt from what still stands before every capture; a stale
+-- key would hide an own object later built on that spot.
+local function live_excluded(area)
+  local keys={}
+  for _,e in pairs(area.origin_entities or {}) do if e.valid and e.name~='fabric-editor-power' then keys[S.entity_key(e)]=true end end
+  for _,group in pairs(area.groups or {}) do for _,e in pairs(group.entities or {}) do if e.valid then keys[S.entity_key(e)]=true end end end
+  area.excluded=keys
+end
 function M.capture(t)
   t.capture_serial=(t.capture_serial or 0)+1
   if not t.area or not t.area.built then return S.copy(t.snapshot) end
+  live_excluded(t.area)
   return S.capture(M.store().collection_surface,game.forces.player,t.area.edit_bounds,t.area.center,t.area.excluded)
 end
 local function ref_signature(refs)
@@ -228,7 +238,8 @@ local function clear_underlay(area)
 end
 -- The origin grid under a template is built for real in the editor, with power, so a template can be judged in
 -- place: is every part powered, is it inside roboport range. The grid's objects belong to no capture (excluded
--- like referenced templates) and cannot be mined or turned. Where the template itself occupies a spot, it wins.
+-- like referenced templates). The player can remove them to build in their place; they come back on the next
+-- re-render where the spot is free. Where the template itself occupies a spot, it wins.
 local function clear_origin(area)
   for _,e in pairs(area.origin_entities or {}) do
     if e.valid then
@@ -256,7 +267,7 @@ local function place_origin(player,t)
     if e.valid then
       if e.type=='entity-ghost' then e.destroy()
       else
-        e.minable_flag=false;e.destructible=false;e.rotatable=false
+        e.destructible=false;e.rotatable=false -- minable: the player removes grid parts that are in the way of what he builds
         area.excluded[S.entity_key(e)]=true;placed[#placed+1]=e
       end
     end
