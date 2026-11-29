@@ -863,7 +863,7 @@ local function world_change_blocker(cell,changes,commit)
   end
   for _,c in ipairs(changes) do
     if c.left_out and not commit then
-      local cause=Builder.in_the_way(sf,game.forces.player,c.before,cell.center,going)
+      local cause=Builder.in_the_way(sf,game.forces['player'],c.before,cell.center,going)
       if cause then
         return prototypes.entity[c.before.name].localised_name,' at ('..(c.before.position.x+cell.center.x)..', '..(c.before.position.y+cell.center.y)
           ..') still has no room: '..cause..' is in the way. Remove it there first'
