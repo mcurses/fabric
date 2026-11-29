@@ -203,8 +203,10 @@ function M.prepare(plan, force, world_key, blocker)
   for i = plan.cursor, #plan.entries do
     local entry = plan.entries[i]
     local entity = entry.entity
+    -- Once removal has begun, the game itself may turn a neighbour around (an underground belt whose
+    -- partner just went). Its unit number still proves it is the same object.
     assert(entity.valid and entity.unit_number == entry.unit and entity.surface == plan.surface
-      and entity.force == force and world_key(entity) == entry.id,
+      and entity.force == force and (plan.started or world_key(entity) == entry.id),
       'Fabric lost the exact retirement target ' .. entry.id)
     local reason = blocker(entity, entry.allowed_wires, false, false, true)
     assert(not reason, 'Fabric kept ' .. entry.id .. ' because ' .. tostring(reason))
@@ -263,8 +265,10 @@ function M.execute(plan, force, world_key, blocker)
   while plan.cursor <= #plan.entries do
     local entry = plan.entries[plan.cursor]
     local entity = entry.entity
+    -- Once removal has begun, the game itself may turn a neighbour around (an underground belt whose
+    -- partner just went). Its unit number still proves it is the same object.
     assert(entity.valid and entity.unit_number == entry.unit and entity.surface == plan.surface
-      and entity.force == force and world_key(entity) == entry.id,
+      and entity.force == force and (plan.started or world_key(entity) == entry.id),
       'Fabric lost the exact retirement target ' .. entry.id)
     local reason = blocker(entity, entry.allowed_wires, false, false, true)
     assert(not reason, 'Fabric kept ' .. entry.id .. ' because ' .. tostring(reason))

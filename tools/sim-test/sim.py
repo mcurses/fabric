@@ -364,7 +364,7 @@ def report(outcome):
 SKIP_ACTIONS = {"reload"}
 
 
-def fuzz(sim, seed, episodes, steps):
+def fuzz(sim, seed, episodes, steps, keep=False):
     out = sim.dir.parent / f"{sim.dir.name}-fuzz-{seed}"
     out.mkdir(parents=True, exist_ok=True)
     trace = open(out / "trace.jsonl", "w")
@@ -496,7 +496,8 @@ def fuzz(sim, seed, episodes, steps):
                     found("Instant build cannot be switched on", said,
                           f"at the end of the episode ticking Instant build was refused: {said}", path, episode)
         print(f"episode {episode}: {len(path)} gestures, ended: {ended or 'step limit'}", flush=True)
-        sim.stop()
+        if not (keep and episode == episodes):
+            sim.stop()
     trace.close()
     lines = [f"# Random-gesture run, seed {seed}", "",
              f"{episodes} episodes of up to {steps} gestures each, every episode on a fresh copy of the package.", ""]
@@ -522,6 +523,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--episodes", type=int, default=3)
     parser.add_argument("--steps", type=int, default=40)
+    parser.add_argument("--keep", action="store_true", help="fuzz: leave the last episode's server running, to look at where it ended")
     options = parser.parse_args()
     global GAME_PORT, RCON_PORT
     GAME_PORT, RCON_PORT = GAME_PORT + options.slot, RCON_PORT + options.slot
@@ -534,7 +536,7 @@ def main():
     elif command == "stop":
         sim.stop()
     elif command == "fuzz":
-        fuzz(sim, options.seed, options.episodes, options.steps)
+        fuzz(sim, options.seed, options.episodes, options.steps, options.keep)
     else:
         if not sim.alive():
             raise SystemExit("no server is running for this run; start one with: sim.py reset")

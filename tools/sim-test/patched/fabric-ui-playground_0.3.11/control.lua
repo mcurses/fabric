@@ -588,7 +588,13 @@ local function world_changed(e)
 end
 events.on_event({defines.events.on_player_mined_entity,defines.events.on_robot_mined_entity,defines.events.on_robot_built_entity,
   defines.events.on_entity_died,defines.events.on_player_rotated_entity,defines.events.on_entity_settings_pasted,
-  defines.events.on_gui_closed,defines.events.on_player_built_tile,defines.events.on_player_mined_tile},world_changed)
+  defines.events.on_gui_closed,defines.events.on_player_built_tile,defines.events.on_player_mined_tile,
+  -- Removing a ghost, flipping, marking and undo change the map as well; without them a template's change list
+  -- stayed stale until the template was reopened.
+  defines.events.on_pre_ghost_deconstructed,defines.events.on_player_flipped_entity,
+  defines.events.on_marked_for_upgrade,defines.events.on_cancelled_upgrade,
+  defines.events.on_marked_for_deconstruction,defines.events.on_cancelled_deconstruction,
+  defines.events.on_undo_applied,defines.events.on_redo_applied},world_changed)
 events.on_event(defines.events.on_player_cursor_stack_changed,function(e)
   local p=game.get_player(e.player_index);local s=storage.players and storage.players[p.index]
   local draft=s and s.placement

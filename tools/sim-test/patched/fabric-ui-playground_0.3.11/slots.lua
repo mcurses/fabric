@@ -31,6 +31,19 @@ function M.compatible(host,slot,filler)
   local a,b=prototypes.entity[slot.anchor.name],prototypes.entity[filler.slot_anchor.name]
   return a and b and a.type==b.type and ((slot.anchor.direction or 0)-(filler.slot_anchor.direction or 0))%4==0
 end
+-- Why a template cannot fill a slot, in a player's words; nil when it can.
+function M.incompatible_reason(host,slot,filler)
+  if M.compatible(host,slot,filler) then return nil end
+  if not slot then return 'the slot no longer exists' end
+  if not M.anchor_exists(host,slot.anchor) then return 'the slot\'s anchor object is no longer in '..host.name end
+  if not filler then return 'the template no longer exists' end
+  if not filler.slot_eligible then return filler.name..' is not marked as a slot template' end
+  if not M.anchor_exists(filler,filler.slot_anchor) then return filler.name..' has lost its anchor object' end
+  if M.has_slots(filler) then return filler.name..' has slots of its own' end
+  local a,b=prototypes.entity[slot.anchor.name],prototypes.entity[filler.slot_anchor.name]
+  if not (a and b and a.type==b.type) then return 'the anchors are different kinds of object ('..slot.anchor.name..' and '..filler.slot_anchor.name..')' end
+  return 'the anchors face directions that no rotation of the template can match'
+end
 function M.transform(slot,filler)
   local rotation=((slot.anchor.direction or 0)-(filler.slot_anchor.direction or 0))%16
   local point=S.point(filler.slot_anchor.position,{direction=rotation})

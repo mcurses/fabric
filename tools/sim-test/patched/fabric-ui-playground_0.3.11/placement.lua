@@ -211,6 +211,10 @@ function M.fill_picker(player,state)
     local t=entry.template
     local button=list.add{type='button',caption='[img='..t.icon..']  '..t.name,raise_hover_events=true,tags=state.slot_picker and {action=state.slot_picker.author and 'slot_preview_pick' or 'slot_assign',author=state.slot_picker.author,id=state.slot_picker.id,slot=state.slot_picker.slot,value=t.id,preview_slot=t.id} or {action='placement_pick',index=entry.index,preview_template=t.id}}
     button.style.width=306;button.style.horizontal_align='left'
+    local parent=state.workspace=='collection' and state.parent_template
+    if parent and runtime.depends(t.id,parent.id) then -- would put the template inside itself
+      button.enabled=false;button.tooltip=t.id==parent.id and 'A template cannot go inside itself.' or t.name..' already contains '..parent.name..', so it cannot go inside it.'
+    end
   end
   if #common>0 then heading('Most common');for i=1,math.min(5,#common) do button(common[i]) end end
   local sorted={};for name in pairs(categories) do sorted[#sorted+1]=name end;table.sort(sorted)

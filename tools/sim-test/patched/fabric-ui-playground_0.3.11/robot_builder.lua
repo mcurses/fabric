@@ -529,10 +529,14 @@ function M.complete_instantly(work)
   local done,left=0,0
   work.instant_blocked=nil
   if not requests then return done,left end
+  -- A plan whose ghost was removed by hand is blocked until its order is issued again.
+  M.retry(work)
   -- Removals first: a new part often stands where an old one still is.
   for _,entry in pairs(requests.removals) do
-    if not (entry.mined_tick and not entry.entity.valid) then
-      if entry.mark_owned~=false and entry.entity.valid then
+    if not entry.entity.valid then
+      entry.mined_tick=entry.mined_tick or game.tick -- already gone, whoever removed it
+    elseif not (entry.mined_tick and not entry.entity.valid) then
+      if entry.entity.valid then
         entry.mined_tick=game.tick
         entry.entity.destroy{raise_destroy=true}
         done=done+1

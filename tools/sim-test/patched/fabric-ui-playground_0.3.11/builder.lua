@@ -716,8 +716,8 @@ function M.check_instant_observations(retirement,cells,force)
         captures[cell.id]=units
       end
       local live=captures[cell.id][entry.unit]
-      assert(live and live.entity==entry.entity and matching(live.observation,entry.observation)
-        and D.signature(live.record)==entry.signature,'Fabric kept the changed retirement target '..entry.id)
+      assert(live and live.entity==entry.entity and (retirement.started or (matching(live.observation,entry.observation)
+        and D.signature(live.record)==entry.signature)),'Fabric kept the changed retirement target '..entry.id)
     end
   end
 end

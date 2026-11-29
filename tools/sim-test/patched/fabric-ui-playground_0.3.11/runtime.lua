@@ -478,6 +478,15 @@ function M.scan_patches(cells)
       ReferenceClaims.exclude_unlinked(current,observed,sources,cell.unlinked_units)
       adopt_legacy_world_baseline(cell,current,observed,sources)
       local changes=D.compare(cell.baseline,current,cell.observed,observed)
+      -- The capture is a blueprint, and a blueprint leaves out some objects that stand on the map (a rail signal
+      -- at the cell's edge whose rail lies outside). The very same object still standing there is not deleted.
+      local standing={}
+      for _,c in ipairs(changes) do
+        local gone=c.kind=='Deleted' and c.before_observation and c.before_observation.unit
+        local live=gone and db.world_surface.find_entity(c.before.name,{x=c.before.position.x+cell.center.x,y=c.before.position.y+cell.center.y})
+        if not (live and live.unit_number==gone and live.direction==(c.before.direction or 0)) then standing[#standing+1]=c end
+      end
+      changes=standing
       -- What an open robot plan has built or removed so far is the plan's progress, not a patch by the player.
       local built,removed=RobotBuilder.plan_units(RobotBuilder.work(),cell.id)
       if next(built) or next(removed) then
@@ -1823,7 +1832,8 @@ function M.assign_slots(player,state,ref_id,assignments)
   if helpers.table_to_json(ref.slot_assignments or {})==helpers.table_to_json(assignments) then return end
   local host=M.template(ref.template_id)
   for index,id in pairs(assignments) do
-    assert(Slots.compatible(host,(host.slot_definitions or {})[index],M.template(id)),'This template cannot fill this slot.')
+    local filler=M.template(id);local why=Slots.incompatible_reason(host,(host.slot_definitions or {})[index],filler)
+    assert(not why,'Slot '..index..' cannot take '..(filler and filler.name or 'this template')..': '..(why or '')..'.')
     if state.parent_template then assert(not M.depends(id,target.id),'This assignment would create a cycle.') end
   end
   if not state.parent_template then
