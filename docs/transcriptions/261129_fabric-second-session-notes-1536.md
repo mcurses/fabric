@@ -1,0 +1,10 @@
+# Transcript: 261129_fabric-second-session-notes-1536
+
+_Transcribed with AssemblyAI on 2026-11-29, region EU, remote copy deleted; language: de_
+
+_Source audio: `/Users/max/Transcriptions/audio/261129_fabric-second-session-notes-1536.wav`_
+
+**Speakers (named):** Max
+
+### Max
+- [00:00] Ah nee, super, okay, dann starte ich jetzt mal. Also das Erste, was mir einfällt, wenn was mir auffällt, ist, wenn ich in World bin, dann ist dieser Edit Instance Button irgendwie so ein bisschen lost. Das sollte irgendwie in diesem Left Hand Fabric Panel mit drin sein. Und das Nächste ist, wenn ich dann in der Instance bin, und dann habe ich diese Bayspine, und dann klicke ich auf einen Empty Slot, und dieses Select Template ist wieder— das spawnt dann ganz rechts oben. Sollte schon dann direkt neben dem Edit Instance Fenster spawnen. Dann gehe ich Dann wähle ich einen aus, drücke Apply und will den jetzt bearbeiten und da fehlt mir jetzt der direkte Edit-Button. Also pro Slot habe ich jetzt so ein X, Empty the Slot, und ich habe den Base Spine Provider, den ich gerade ausgewählt habe. Aber ich will jetzt genau diesen direkt bearbeiten und ich finde den Weg nicht dahin, außer halt über das View Template Library. Das Nächste ist, wenn ich auf Edit Instance klicke und dann auf einen Slot klicke, dann Edit Instance das Fenster zumache und danach den Slot auswähle. Also das ist irgendwie komisch, wenn nur der Select Template für Edit Slot drin ist, also offen ist, aber das Edit Instance schon geschlossen wurde. Also das gehört irgendwie zueinander. Genau, dann gehe ich jetzt mal in die View Template Library und gehe in den Basebine Provider und mache jetzt da noch mal die Änderungen. Haben jetzt alle Änderungen gemacht, dann Stitch into Template. Jetzt gehe ich wieder zurück in die Welt und das sieht erstmal gut aus. Jetzt habe ich— ah ja, jetzt sehe ich auch schon direkt, wozu das gehört. Perfekt. Base spine instance 1. Und jetzt bin ich bei Patches, also Das verstehe ich jetzt nicht. Edit Instance.
