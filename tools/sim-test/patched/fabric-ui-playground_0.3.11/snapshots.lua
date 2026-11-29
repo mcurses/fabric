@@ -149,7 +149,7 @@ function M.place(surface,force,snapshot,offset,clip,additive,ghost_only)
   data['snap-to-grid']={x=2,y=2};data['absolute-snapping']=true;data['position-relative-to-grid']={x=0,y=0}
   local inv,stack=M.stack(data)
   local params={surface=surface,force=force,position=offset,
-    build_mode=additive and defines.build_mode.normal or defines.build_mode.superforced,skip_fog_of_war=ghost_only or false,raise_built=true}
+    build_mode=additive=='forced' and defines.build_mode.forced or additive and defines.build_mode.normal or defines.build_mode.superforced,skip_fog_of_war=ghost_only or false,raise_built=true}
   local coop='cooperative-blueprinting-v1'
   local function paste()
     if remote.interfaces[coop] and remote.interfaces[coop].build_blueprint then

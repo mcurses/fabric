@@ -25,3 +25,14 @@ data:extend({{type='sprite',name='fabric-ui-map-white',filename='__fabric-ui-pla
 data:extend({{type='sprite',name='fabric-ui-neighbors-white',filename='__fabric-ui-playground__/graphics/neighbors-white.png',width=64,height=64,scale=.5,flags={'gui-icon'}}})
 
 for _,c in ipairs({'undo','redo','cut','copy','paste','clear-cursor','build','build-ghost','super-forced-build'})do data:extend{{type='custom-input',name='fabric-pg-'..c,key_sequence='',linked_game_control=c,consuming='none'}}end
+
+-- Invisible power source for the origin grid that the template editor builds under a template.
+data:extend({{
+  type='electric-energy-interface',name='fabric-editor-power',hidden=true,
+  icon='__fabric-ui-playground__/graphics/fabric-56.png',icon_size=56,
+  flags={'not-on-map','not-blueprintable','not-deconstructable','placeable-off-grid','hide-alt-info','not-flammable'},
+  selectable_in_game=false,collision_mask={layers={}},
+  collision_box={{-0.1,-0.1},{0.1,0.1}},selection_box={{-0.1,-0.1},{0.1,0.1}},
+  energy_source={type='electric',usage_priority='primary-output',buffer_capacity='10GJ',input_flow_limit='0W',output_flow_limit='10GW'},
+  energy_production='10GW',energy_usage='0W',
+}})

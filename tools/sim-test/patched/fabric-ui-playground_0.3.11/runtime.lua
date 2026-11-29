@@ -224,11 +224,75 @@ end
 local function clear_underlay(area)
   G.clear(area.underlay);area.underlay={}
 end
+-- The origin grid under a template is built for real in the editor, with power, so a template can be judged in
+-- place: is every part powered, is it inside roboport range. The grid's objects belong to no capture (excluded
+-- like referenced templates) and cannot be mined or turned. Where the template itself occupies a spot, it wins.
+local function clear_origin(area)
+  for _,e in pairs(area.origin_entities or {}) do
+    if e.valid then
+      if area.excluded then area.excluded[S.entity_key(e)]=nil end
+      e.destroy{raise_destroy=true}
+    end
+  end
+  area.origin_entities=nil
+end
+local function place_origin(player,t)
+  local area=t.area
+  if area.origin_entities then return end
+  local sf=M.store().collection_surface
+  local data=S.copy(M.flatten(t.origin_id));data.tiles={}
+  area.excluded=area.excluded or {}
+  -- Pasting over an identical object would rewrite its settings; such spots stay the template's.
+  local taken={}
+  for _,e in ipairs(data.entities or {}) do
+    local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+    if sf.find_entity(e.name,p) then taken[p.x..','..p.y]=true end
+  end
+  local placed={}
+  -- 'forced' builds every part that fits; a plain paste builds nothing as soon as one part collides.
+  for _,e in ipairs(S.place(sf,player.force,data,area.center,function(p) return S.inside(p,area.edit_bounds) and not taken[p.x..','..p.y] end,'forced')) do
+    if e.valid then
+      if e.type=='entity-ghost' then e.destroy()
+      else
+        e.minable_flag=false;e.destructible=false;e.rotatable=false
+        area.excluded[S.entity_key(e)]=true;placed[#placed+1]=e
+      end
+    end
+  end
+  -- As on the map, poles within reach of each other are wired, so the template's own poles hang on the grid.
+  for i=1,#placed do
+    local pole=placed[i]
+    if pole.type=='electric-pole' then
+      local reach=pole.prototype.get_max_wire_distance(pole.quality)
+      local c=pole.get_wire_connector(defines.wire_connector_id.pole_copper,true)
+      for _,other in ipairs(sf.find_entities_filtered{type='electric-pole',position=pole.position,radius=reach,force=player.force}) do
+        local dx,dy=pole.position.x-other.position.x,pole.position.y-other.position.y
+        if other~=pole and S.inside(other.position,area.edit_bounds)
+          and dx*dx+dy*dy<=math.min(reach,other.prototype.get_max_wire_distance(other.quality))^2 then
+          c.connect_to(other.get_wire_connector(defines.wire_connector_id.pole_copper,true),false)
+        end
+      end
+    end
+  end
+  -- One hidden power source per electric network of the grid, so the grid supplies power as it would on the map.
+  local fed={}
+  for i=1,#placed do
+    local e=placed[i];local net=e.type=='electric-pole' and e.electric_network_id
+    if net and not fed[net] then
+      fed[net]=true
+      local source=sf.create_entity{name='fabric-editor-power',position=e.position,force=player.force,raise_built=false}
+      if source then source.destructible=false;placed[#placed+1]=source end
+    end
+  end
+  area.origin_entities=placed
+end
 function M.underlay(player,t,previews)
   local area=t.area;if not area then return end
   clear_underlay(area)
+  if t.origin_id then
+    if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
+  end
   if t.show_underlay~=false then
-    if t.origin_id then area.underlay=G.show(M.store().collection_surface,M.flatten(t.origin_id),area.center) end
     for _,ref in ipairs(t.children) do if ref.preview_only then
       for _,ghost in ipairs(G.show(M.store().collection_surface,S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref),area.center)) do area.underlay[#area.underlay+1]=ghost end
     end end
@@ -258,6 +322,7 @@ function M.render_editor(player,t,own)
   local sf=M.store().collection_surface
   local was_dirty=own and (t.draft_dirty or (area.baseline and M.signature(own)~=area.baseline)) or false
   if not (storage.fabric_job and storage.fabric_job.prepared) then S.clear(sf,area.edit_bounds);floor(sf,area.edit_bounds,'refined-concrete') end
+  clear_origin(area) -- rebuilt below by M.underlay, after the template's own parts
   area.groups={};area.excluded={}
   S.place(sf,player.force,own or t.snapshot,area.center)
   for _,ref in ipairs(t.children) do
@@ -1678,7 +1743,7 @@ function M.commit(player,t,own_override,library_source)
   M.render_editor(player,t)
   for _,other in ipairs(M.catalog()) do
     if drafts[other.id] then M.render_editor(player,other,drafts[other.id])
-    elseif other.area and other.origin_id==t.id then M.underlay(player,other) end
+    elseif other.area and other.origin_id==t.id then clear_origin(other.area);M.underlay(player,other) end
   end
   M.rebuild_world(player)
   return t.version
