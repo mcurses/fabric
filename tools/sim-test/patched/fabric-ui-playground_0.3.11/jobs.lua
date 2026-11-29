@@ -152,6 +152,10 @@ function M.tick(dispatch,complete,rejected)
     if panel then
       panel.status.caption=job.command_failed and 'Stopped · command failed' or 'Stopped · waiting for retry'
       panel.status.tooltip=M.plain(job.error)
+      -- The reason is on the panel itself, not only in a tooltip and the chat: stopped work says why where it stopped.
+      if panel.reason then panel.reason.destroy() end
+      local reason=panel.add{type='label',name='reason',caption=M.plain(job.error)}
+      reason.style.single_line=false;reason.style.width=300
       if not panel.job_buttons then
         local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal'}
         if job.command_failed then buttons.add{type='button',caption='Dismiss',tags={action='job_dismiss'},tooltip='Drop the failed step and release the Fabric queue.'}

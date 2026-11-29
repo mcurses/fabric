@@ -702,7 +702,7 @@ job_button=function(e)
     else
       retry_active_job()
       local panel=player.gui.screen.fabric_loading
-      if panel and panel.job_buttons then panel.job_buttons.destroy();panel.status.caption='Retrying…' end
+      if panel and panel.job_buttons then panel.job_buttons.destroy();panel.status.caption='Retrying…';if panel.reason then panel.reason.destroy() end end
     end
   end)
   return true

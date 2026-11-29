@@ -267,11 +267,21 @@ function M.place(surface, force, part, receipts, deferred_rails)
     elseif not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost') then
       local position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
       local occupants = {}
-      for _, actual in ipairs(surface.find_entities_filtered{position = position, radius = 0.5}) do
-        if actual.valid then occupants[#occupants + 1] = actual.type .. ' ' .. world_key(actual) end
+      -- By position alone the search finds whatever covers the spot (a roboport whose centre is two tiles away);
+      -- a radius search only finds objects centred there and left the player without the cause.
+      local seen = {}
+      for _, search in ipairs{{position = position}, {position = position, radius = 0.5}} do
+        for _, actual in ipairs(surface.find_entities_filtered(search)) do
+          local label = actual.valid and (actual.type == 'entity-ghost' and 'ghost ' or '') .. world_key(actual)
+          if label and not seen[label] then seen[label] = true; occupants[#occupants + 1] = label end
+        end
+      end
+      if occupants[1] then
+        error('Fabric could not build ' .. id .. ': ' .. table.concat(occupants, ', ')
+          .. ' is in the way. Remove it there (or build around it), then press Retry.')
       end
       blocked(id, (allow_ghost and 'staged ghost' or 'required body') .. ' unconfirmed on '
-        .. surface.get_tile(position).name .. '; nearby ' .. table.concat(occupants, ', ')
+        .. surface.get_tile(position).name .. '; nothing stands there'
         .. '; other build output ' .. table.concat(produced, ', '))
     end
   end
@@ -350,6 +360,9 @@ local native_rail_pieces={
   ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
   ['elevated-straight-rail']=true,['elevated-half-diagonal-rail']=true,
   ['elevated-curved-rail-a']=true,['elevated-curved-rail-b']=true,
+  -- Ramps and supports cannot be mined while elevated rails rest on them; robots take the rails first. Marking them
+  -- is safe, so "not minable right now" is no reason to refuse (only the entity's own minable flag is).
+  ['rail-ramp']=true,['rail-support']=true,
 }
 local cybersyn_children={
   _trigger='cybersyn2-circuit-trigger',
@@ -360,9 +373,6 @@ local cybersyn_children={
 local function cybersyn_private_wires(entity)
   if entity.name~='cybersyn2-combinator' or not script.active_mods.cybersyn2
     or not (remote.interfaces.things and remote.interfaces.things.get_children) then return nil end
-  -- Ramps and supports cannot be mined while elevated rails rest on them; robots take the rails first. Marking them
-  -- is safe, so "not minable right now" is no reason to refuse (only the entity's own minable flag is).
-  ['rail-ramp']=true,['rail-support']=true,
   -- Things owns these exact children and removes them in its native mining
   -- handler. A different child or any external helper wire is protected.
   local err,children=remote.call('things','get_children',entity)
