@@ -518,6 +518,7 @@ def main():
     parser.add_argument("--package", default=str(DEFAULT_PACKAGE))
     parser.add_argument("--mod-source", help="folder with a changed copy of Fabric's source to test")
     parser.add_argument("--slot", type=int, default=0, help="port offset, so several runs can be up at once")
+    parser.add_argument("--player", type=int, default=1, help="index of the player to operate (a joined game window is 2)")
     parser.add_argument("command")
     parser.add_argument("arguments", nargs="*")
     parser.add_argument("--seed", type=int, default=1)
@@ -525,8 +526,9 @@ def main():
     parser.add_argument("--steps", type=int, default=40)
     parser.add_argument("--keep", action="store_true", help="fuzz: leave the last episode's server running, to look at where it ended")
     options = parser.parse_args()
-    global GAME_PORT, RCON_PORT
+    global GAME_PORT, RCON_PORT, PLAYER
     GAME_PORT, RCON_PORT = GAME_PORT + options.slot, RCON_PORT + options.slot
+    PLAYER = options.player
     sim, command, arguments = Sim(options.run, options.package, options.mod_source), options.command, options.arguments
     if command == "reset":
         sim.stop()  # setup wipes the run directory, and with it the record of a server still running

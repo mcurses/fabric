@@ -336,6 +336,12 @@ end
 local native_removable={
   inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
 }
+-- Instant build without a saved retirement destroys these directly, as the
+-- retirement path does: no stored robots, trains or rail supports to return.
+local direct_removable={
+  inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
+  pipe=true,['pipe-to-ground']=true,pump=true,radar=true,
+}
 local native_rail_pieces={
   ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
   ['elevated-straight-rail']=true,['elevated-half-diagonal-rail']=true,
@@ -375,7 +381,7 @@ local function cybersyn_private_wires(entity)
   return private
 end
 
-local function removal_blocker(entity, allowed_wires, native, already_owned, instant)
+local function removal_blocker(entity, allowed_wires, native, already_owned, instant, explicit)
   -- Vanilla roboports may be mined by the native network, which returns their
   -- stored robots and items. Instant removal cannot meet that contract.
   local native_rail = native and native_rail_pieces[entity.name]
@@ -384,12 +390,20 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   local instant_policy, instant_rail
   if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
   if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
-  if not (removable[entity.type] or native_policy or instant_policy)
+  local direct = not native and not instant and direct_removable[entity.type]
+  if direct then
+    if entity.get_fluid_count() > 0 then return 'it still contains fluid' end
+    if entity.type == 'inserter' and entity.held_stack.valid_for_read then return 'its hand contains items' end
+  end
+  -- Named by the player in Discard or Stitch: any kind may go that Factorio lets go
+  -- and that holds nothing (checked below).
+  local named = explicit and entity.can_be_destroyed()
+  if not (removable[entity.type] or native_policy or instant_policy or direct or named)
     or not (entity.minable or (instant_rail and entity.minable_flag)) then
     return native and 'its prototype has no verified Fabric deconstruction policy' or 'requires native deconstruction'
   end
   if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
-  if (native_stop or (instant and entity.name == 'train-stop'))
+  if (native_stop or ((instant or explicit) and entity.name == 'train-stop'))
     and (entity.get_stopped_train() or #entity.get_train_stop_trains() > 0) then
     return 'a train is stopped or scheduled here'
   end
@@ -416,7 +430,7 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
     if entity.crafting_progress > 0 then return 'it is crafting' end
   end
   local private=native and cybersyn_private_wires(entity)
-  if instant and entity.name=='cybersyn2-combinator' then
+  if (instant or not native) and entity.name=='cybersyn2-combinator' then
     local reason=InstantRetirement.cybersyn2_controller_reason(entity)
     if reason then return reason end
     private=cybersyn_private_wires(entity)
@@ -436,7 +450,8 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
       local signature = wire_key(world_key(entity), connector.wire_connector_id, world_key(target.owner), target.wire_connector_id)
       -- Ordinary same-force pole-to-pole copper is managed by Factorio's
       -- electric grid. Native mining preserves both neighboring poles.
-      local copper = native and entity.type == 'electric-pole' and target.owner.type == 'electric-pole'
+      -- A change the player discards or stitches by name may drop its pole's own copper too.
+      local copper = (native or explicit) and entity.type == 'electric-pole' and target.owner.type == 'electric-pole'
         and target.owner.force == entity.force and connector.wire_connector_id == defines.wire_connector_id.pole_copper
         and target.wire_connector_id == defines.wire_connector_id.pole_copper
       local internal=private and connection.origin==defines.wire_origin.script and private[target.owner.unit_number]==target.owner
@@ -529,8 +544,12 @@ function M.forget_mined_robot_unit(cell,unit)
   cell.observed[number]=nil
 end
 
+function M.removal_reason(entity)
+  return removal_blocker(entity,nil,nil,nil,nil,true)
+end
+
 function M.require_safe_removal(entity)
-  local reason = removal_blocker(entity)
+  local reason = removal_blocker(entity,nil,nil,nil,nil,true)
   assert(not reason, 'Fabric kept ' .. world_key(entity) .. ' because ' .. tostring(reason))
 end
 

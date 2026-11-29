@@ -16,6 +16,8 @@ Options before the command:
 - `--slot N`: port offset, so several runs can be up at the same time (each run needs its own slot).
 - `--mod-source DIR`: use a changed copy of Fabric's source in place of the mod packed in the test package.
   `patched/fabric-ui-playground_0.3.11/` is such a copy: 0.3.11 plus fixes; `git log -- tools/sim-test/patched` lists them, and the first commit there is the unchanged source.
+- `--player N`: act as the save's player N (default 1).
+- `fuzz --keep`: leave the last episode's server running, to look at where it ended.
 - `lua CODE` (a command, for debugging): runs CODE in Fabric's own Lua state; `rcon.print(...)` is the answer.
 
 ## Random gestures (`fuzz`)
@@ -52,3 +54,16 @@ Findings go to `~/fabric-sim/<run>-fuzz-<seed>/findings.md` with the gestures th
 - No pixels: overlapping windows, colours and map rendering are invisible to it. Window positions are reported.
 - Map gestures are limited to removing an entity; no free placing, no blueprint cursor.
 - One player. The server listens on 127.0.0.1 only (game 34430, RCON 27430, plus the slot number).
+
+## Looking at it on screen
+
+The server of a run accepts a real game window as well. Start the run on its own slot, then start Factorio with
+`--mp-connect 127.0.0.1:<34430 + slot>` and `--mod-directory ~/fabric-sim/<run>/mods`; the window joins as the save's
+player, and `sim.py` gestures show up in it. `sim.py lua "game.take_screenshot{player=game.players[1],show_gui=true,
+path='vis/x.png'}"` writes what that window shows to its `script-output/vis/`.
+
+## A playable package from a changed copy
+
+`./play-package.sh ORIGINAL.zip MOD_SOURCE_DIR TARGET_DIR` unpacks a test package into TARGET_DIR (which must not
+exist), swaps in the changed Fabric source as the mod zip and rewrites the checksums. The original is not touched.
+Start it like the original: `bash TARGET_DIR/play.command`.

@@ -84,7 +84,7 @@ function M.plan(db, cell, ref, force, layers)
       local actual = S.find(db.world_surface, piece, cell.center)
       local now = actual and actual.force == force and S.observe(actual)
       assert(authored[position] and claim and now and now.unit == claim.unit and now.id == claim.id
-        and grouped[now.unit] == actual, 'Unlink cannot verify the current entity owned by this reference')
+        and grouped[now.unit] == actual, 'an object of this placement was removed or replaced by hand; discard or stitch that patch first')
       assert_exclusive(db, cell, ref, actual)
       units[now.unit] = actual
       grouped[now.unit] = nil
@@ -100,8 +100,9 @@ function M.plan(db, cell, ref, force, layers)
   assert(not next(authored) and not next(grouped), 'Unlink cannot verify every piece of this reference')
   for _, change in ipairs(ref.patches or {}) do
     local after = change.after_observation
-    assert(change.kind == 'Changed' and after and units[after.unit],
-      'Unlink cannot assign this reference’s local additions or removals to an exact entity')
+    -- An object added by hand was never part of the reference; it simply stays where it is.
+    assert(change.kind == 'Added' or (change.kind == 'Changed' and after and units[after.unit]),
+      'Unlink cannot tell which object a removal recorded for this placement belongs to; discard or stitch that patch first')
   end
 
   return {

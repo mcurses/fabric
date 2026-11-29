@@ -110,9 +110,12 @@ function M.tick(dispatch,complete,rejected)
     job.error=tostring(err);job.executing=nil;job.in_task=nil;job.prepared=nil
     log('[Fabric job] '..job.error)
     local typed_slot=job.payload and job.payload.ref_id
-    if job.world_transaction or job.slot_transaction or job.action=='placement_finish'
+    -- Unlink checks everything before it changes anything, so its refusal leaves nothing to clean up.
+    local unlink=job.action=='unlink_reference'
+    if unlink or job.world_transaction or job.slot_transaction or job.action=='placement_finish'
       or (job.action=='slot_apply' and typed_slot and #job.tasks==0) then
-      local cleaned,rolled_back=pcall(R.reject_unstarted_world_edit,job)
+      local cleaned,rolled_back=true,true
+      if not unlink then cleaned,rolled_back=pcall(R.reject_unstarted_world_edit,job) end
       if cleaned and rolled_back then
         local request=job.request_key and storage.fabric_requests[job.request_key]
         if request then
@@ -128,7 +131,7 @@ function M.tick(dispatch,complete,rejected)
         end
         local panel=screen and screen.fabric_loading
         if panel then panel.destroy() end
-        local label=job.action=='slot_apply' and 'Slot change' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
+        local label=job.action=='slot_apply' and 'Slot change' or unlink and 'Unlink' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
         local reason=M.plain(job.error):gsub('%. Use /fabric retry when ready%.$','.')
         player.print('[Fabric] '..label..' rejected: '..reason..' Nothing was changed.')
         if rejected then rejected(player,job) end

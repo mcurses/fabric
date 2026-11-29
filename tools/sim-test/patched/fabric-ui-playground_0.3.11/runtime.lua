@@ -657,7 +657,28 @@ function M.apply_world_changes(cell,changes,reverse)
     end
   end
 end
+-- Why Discard or Stitch cannot take these changes back, found before anything is touched.
+local function world_change_blocker(cell,changes)
+  local sf=M.store().world_surface
+  for _,c in ipairs(changes) do
+    local before,after=c.after,c.before
+    if not c.tile and before and c.after_observation then
+      local target=S.find(sf,before,cell.center)
+      local in_place=after and before.name==after.name
+        and D.key(before)==D.key(after) and (before.quality or 'normal')==(after.quality or 'normal')
+      local reason=target and not in_place and Builder.removal_reason(target)
+      if reason then
+        return target.localised_name,' at ('..target.position.x..', '..target.position.y..') stays because '..reason
+      end
+    end
+  end
+end
 function M.patch_action(player,cell,ref,changes,commit)
+  local what,why=world_change_blocker(cell,changes)
+  if what then
+    player.print({'','[Fabric] ',commit and 'Stitch' or 'Discard',' refused: ',what,why,'. Nothing was changed.'})
+    return
+  end
   if commit then
     assert(not ref.neighbor,'Open the neighbor to edit its source templates.')
     assert(not next(ref.slot_assignments or {}),'Edit the filled slot templates directly in the collection to stitch their changes.')

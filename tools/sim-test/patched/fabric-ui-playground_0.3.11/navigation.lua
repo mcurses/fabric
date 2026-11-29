@@ -174,7 +174,9 @@ function M.instance_status(player,state)
   panel.subject.caption=cell and ((cell.icon and ('[img='..cell.icon..'] ') or '')..cell.name) or 'No Instance'
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}
-  panel.location={x=math.max(0,player.display_resolution.width-248*player.display_scale),y=400*player.display_scale}
+  -- Left of the game's right-hand column (research, shortcuts, minimap), at the top. Below the minimap is where the
+  -- game shows the panel of the object under the cursor; a frame there covers it.
+  panel.location={x=math.max(0,player.display_resolution.width-(248+268)*player.display_scale),y=0}
 end
 function M.close(player,state)
   state.navigation_closed=true
