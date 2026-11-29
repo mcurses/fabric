@@ -11,7 +11,7 @@ function M.show(surface,snapshot,center,filter)
     local p={x=center.x+e.position.x,y=center.y+e.position.y}
     if not filter or filter(e,p) then
       local g=surface.create_entity{name='entity-ghost',inner_name=e.name,position=p,direction=e.direction or 0,
-        force=force,quality=e.quality,expires=false,raise_built=false,tags={fabric_preview=true}}
+        force=force,quality=e.quality,type=e.type,expires=false,raise_built=false,tags={fabric_preview=true}}
       if g then g.destructible=false;g.minable_flag=false;ghosts[#ghosts+1]=g end
     end
   end
