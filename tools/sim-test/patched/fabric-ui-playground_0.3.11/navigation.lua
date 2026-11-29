@@ -1,5 +1,6 @@
 local components=require("__fabric-ui-playground__/components")
 local runtime=require("__fabric-ui-playground__/runtime")
+local S=require("__fabric-ui-playground__/snapshots")
 local M={dialog="fabric_ui_new_template"}
 M.tuning_fields={
   {key="icon_size",label="Icon size",default=20,min=12,max=48},
@@ -86,6 +87,67 @@ function M.show(player,state)
   panel.tags={complete=true,version=8}
   M.apply_tuning(player,state)
 end
+-- What the object under the cursor belongs to: which template put it there, in which instance, in which slot.
+local slot_cache={}
+local function slot_of(ref,name,x,y)
+  if not next(ref.slot_assignments or {}) then return nil end
+  local host=runtime.template(ref.template_id)
+  local stamp=ref.template_id..':'..(host and host.version or 0)..':'..serpent.line(ref.slot_assignments)
+  local cached=slot_cache[ref.id]
+  if not cached or cached.stamp~=stamp then
+    cached={stamp=stamp,keys={}}
+    for _,layer in ipairs(runtime.layers(ref.template_id,nil,ref.slot_assignments)) do
+      if layer.slot then
+        for _,e in ipairs(S.transform(layer.snapshot,ref).entities or {}) do cached.keys[e.name..'@'..e.position.x..','..e.position.y]=layer.slot end
+      end
+    end
+    slot_cache[ref.id]=cached
+  end
+  return cached.keys[name..'@'..x..','..y]
+end
+local function belongs_to(player,state)
+  local e=player.selected
+  if not (e and e.valid) or e.type=='character' then return nil end
+  local db=runtime.store();if not db then return nil end
+  local ghost=e.type=='entity-ghost'
+  local name=ghost and e.ghost_name or e.name
+  local what=(prototypes.entity[name] and '[entity='..name..'] ' or '')..(ghost and 'Planned: ' or '')
+  if e.surface==db.world_surface then
+    for _,cell in ipairs(db.cells or {}) do
+      local b=cell.bounds
+      if e.position.x>=b.left_top.x and e.position.x<b.right_bottom.x and e.position.y>=b.left_top.y and e.position.y<b.right_bottom.y then
+        local x,y=e.position.x-cell.center.x,e.position.y-cell.center.y
+        local owner=(cell.owners or {})[name..'@'..x..','..y]
+        for _,ref in ipairs(cell.items or {}) do
+          if ref.id==owner then
+            local slot=slot_of(ref,name,x,y)
+            local filler=slot and runtime.template(ref.slot_assignments[slot])
+            if filler then return what..filler.name..' in slot '..slot..' of '..ref.name..', '..cell.name end
+            return what..ref.name..', '..cell.name
+          end
+        end
+        return what..'placed by hand in '..cell.name..' (no template)'
+      end
+    end
+    return what..'outside every instance'
+  end
+  local t=state.workspace=='collection' and state.parent_template
+  if t and t.area and e.surface==db.collection_surface then
+    for _,child in ipairs(t.children or {}) do
+      for _,other in ipairs((t.area.groups[child.id] or {}).entities or {}) do
+        if other==e then return what..'from the inserted template '..child.name end
+      end
+    end
+    for _,other in ipairs(t.area.origin_entities or {}) do
+      if other==e then
+        local origin=runtime.template(t.origin_id)
+        return what..'grid underneath'..(origin and (' ('..origin.name..')') or '')..', not part of this template'
+      end
+    end
+    return what..'part of '..t.name
+  end
+  return nil
+end
 function M.instance_status(player,state)
   sync_build_mode(player)
   local panel=player.gui.screen.fabric_instance_status
@@ -94,6 +156,18 @@ function M.instance_status(player,state)
     panel=player.gui.screen.add{type='frame',name='fabric_instance_status',direction='vertical'};panel.style.width=244
     panel.add{type='label',name='subject',caption='',style='bold_label'}.style.maximal_width=220
     panel.add{type='button',name='edit',caption='Edit instance',raise_hover_events=true}.style.width=220
+  end
+  if not panel.pointed then
+    local pointed=panel.add{type='label',name='pointed',caption=''}
+    pointed.style.single_line=false;pointed.style.maximal_width=220
+  end
+  local e=player.selected
+  local key=e and e.valid and ((e.unit_number or e.name)..'@'..e.position.x..','..e.position.y) or ''
+  if state.pointed_key~=key or game.tick%60==0 then
+    state.pointed_key=key
+    local ok,text=pcall(belongs_to,player,state) -- a hint only; it must never stop the game
+    if not ok then log('[Fabric] hover hint: '..tostring(text));text=nil end
+    panel.pointed.caption=text or '';panel.pointed.visible=text~=nil
   end
   local template=state.workspace=='collection' and state.parent_template
   local cell=template or state.camera_area;panel.visible=true
