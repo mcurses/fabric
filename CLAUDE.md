@@ -5,8 +5,9 @@ World as **instances**, and every instance follows its template. `docs/` holds t
 testing taught. **Every fix adds or sharpens a line here**: the rule the bug broke, in one sentence, with whose words
 it rests on. A fix without that line is not finished.
 
-The mod under work is the copy in `tools/sim-test/patched/fabric-ui-playground_0.3.11/` (Seppi's 0.3.11 plus fixes;
-`git log -- tools/sim-test/patched` lists them).
+The repo and the mod are Max's and Seppi's shared work, not one person's code. The mod under work is the copy in
+`tools/sim-test/patched/fabric-ui-playground_0.3.11/` (release 0.3.11 plus fixes; `git log -- tools/sim-test/patched`
+lists them).
 
 ## How Max works with it
 
@@ -73,6 +74,8 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   objects before and after (count and positions), not just "no error in the log".
 - For every new control, test: every way to reach it, closing its parent while it is open, switching template and
   workspace while it is open, and the undo of what it does.
+- Run `tools/typecheck/check.sh` (type check against this machine's Factorio API, about 15 s). New code adds no
+  finding; the count on 2026-11-29 was 111, most of them nil checks not yet looked through.
 - Run the random-gesture test (`fuzz`) on the final state and report every finding, also the ones not fixed.
 - Report per item: verified headless / not verifiable headless / not fixed. Never one "all fixed".
 
