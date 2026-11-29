@@ -455,7 +455,7 @@ function M.build(player, state)
         contents.style.width=380;contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
         local icon=contents.add{type='sprite',name='preview_icon',sprite=preview.icon or 'item/blueprint',raise_hover_events=true,tags={preview_anchor=i}};icon.style.size=28
         local name=contents.add{type='label',name='slot_label',caption=preview.name,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
-        name.style.width=264;name.style.single_line=true
+        name.style.width=292;name.style.single_line=true -- slot_tuning sets the final width; it must leave room for the Edit button
         contents.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',tags={action='library_select',id=preview.id},tooltip='Edit this template'}.style.size=28
         components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
       end
