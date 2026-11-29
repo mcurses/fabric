@@ -383,6 +383,10 @@ handle_click=function(e)
     elseif a=='fabric_settings' then settings.show(p)
     elseif a=='settings_close' then settings.close(p)
     elseif a=='settings_apply' then settings.apply(p);refresh(p,s)
+    elseif a=='ref_toggle' then
+      if s.parent_template then R.toggle_reference(p,s.parent_template,t.id);ui.refresh_rows(p,s) end
+    elseif a=='ref_toggle' then
+      if s.parent_template then R.toggle_reference(p,s.parent_template,t.id);ui.refresh_rows(p,s) end
     elseif a=='toggle_underlay' then
       local template=s.parent_template
       if template then template.show_underlay=template.show_underlay==false;R.underlay(p,template) end

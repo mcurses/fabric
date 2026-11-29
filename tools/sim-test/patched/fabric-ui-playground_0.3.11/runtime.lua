@@ -306,7 +306,7 @@ function M.underlay(player,t,previews)
     if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
   end
   if t.show_underlay~=false then
-    for _,ref in ipairs(t.children) do if ref.preview_only then
+    for _,ref in ipairs(t.children) do if ref.preview_only and not (area.hidden_refs or {})[ref.id] then
       for _,ghost in ipairs(G.show(M.store().collection_surface,S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref),area.center)) do area.underlay[#area.underlay+1]=ghost end
     end end
   end
@@ -384,7 +384,7 @@ function M.render_editor(player,t,own)
   S.place(sf,player.force,draw,area.center)
   for _,ref in ipairs(t.children) do
     prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
-    for _,layer in ipairs(ref.preview_only and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
+    for _,layer in ipairs((ref.preview_only or (area.hidden_refs or {})[ref.id]) and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
       -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
       -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
       local snap=S.transform(layer.snapshot,ref);local refused={}
@@ -1928,6 +1928,18 @@ function M.add_reference(player,state,template_id,position,transform)
     M.render_editor(player,target,own)
   else table.insert(target.items,math.min(index or (#target.items+1),#target.items+1),ref);M.rebuild_world(player) end
   return ref
+end
+-- Show or hide one reference in the editor. Display only: the template and its references stay as they are.
+function M.reference_hidden(t,id) return t.area and (t.area.hidden_refs or {})[id] or false end
+function M.toggle_reference(player,t,id)
+  local area=t.area;if not area then return end
+  for _,ref in ipairs(t.children) do
+    if ref.id==id then
+      area.hidden_refs=area.hidden_refs or {};area.hidden_refs[id]=not area.hidden_refs[id] or nil
+      if ref.preview_only then M.underlay(player,t) else M.render_editor(player,t,M.capture(t)) end
+      return
+    end
+  end
 end
 function M.remove_reference(player,state,id)
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
