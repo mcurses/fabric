@@ -758,6 +758,12 @@ function M.copy_settings(target, source)
   for _, stack in ipairs(removed or {}) do
     target.surface.spill_item_stack{position = target.position, stack = stack, allow_belts = false}
   end
+  -- Mods built on the Things library (Cybersyn 2 combinators) keep an object's settings in their own store, which
+  -- the game's copy does not carry. Hand them over through the library, so the object really has the new settings.
+  if remote.interfaces['things-tags-v1'] then
+    local ok, err, tags = pcall(remote.call, 'things-tags-v1', 'get_tags', source)
+    if ok and not err and tags then pcall(remote.call, 'things-tags-v1', 'set_tags', target, tags) end
+  end
 end
 
 local function plan_settings(cell,plan,current,observed,sources,staging)
