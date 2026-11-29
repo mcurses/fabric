@@ -198,7 +198,7 @@ function M.instance_status(player,state)
   end
   local count=template and template.area and template.area.conflict_count or 0
   panel.conflicts.visible=count>0
-  panel.conflicts.caption='[color=1,0.35,0.3]'..count..(count==1 and ' object overlaps' or ' objects overlap')..' a preview (marked red)[/color]'
+  panel.conflicts.caption='[color=1,0.35,0.3]'..count..(count==1 and ' object overlaps' or ' objects overlap')..' a reference or preview (marked red); nothing of this template was changed[/color]'
   local ok,err=pcall(components.meta_tabs,player,state,runtime.template) -- never stops the game
   if not ok and state.tabs_error~=err then state.tabs_error=err;log('[Fabric] open templates: '..tostring(err)) end
   -- Left of the game's right-hand column (research, shortcuts, minimap), at the top. Below the minimap is where the

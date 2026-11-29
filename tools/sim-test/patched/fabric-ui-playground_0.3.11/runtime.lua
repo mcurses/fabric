@@ -302,6 +302,9 @@ function M.underlay(player,t,previews)
   for _,layer in ipairs(Slots.author_layers(t,previews)) do
     for _,ghost in ipairs(G.show(M.store().collection_surface,layer.snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
   end
+  if area.blocked and area.blocked[1] then -- objects of built references that did not fit: always shown, they are a conflict
+    for _,ghost in ipairs(G.show(M.store().collection_surface,{entities=area.blocked},area.center)) do area.underlay[#area.underlay+1]=ghost end
+  end
   M.preview_conflicts(t)
 end
 -- A preview shows what will stand next to this template in the world. Where one of the template's own objects
@@ -354,12 +357,34 @@ function M.render_editor(player,t,own)
   local was_dirty=own and (t.draft_dirty or (area.baseline and M.signature(own)~=area.baseline)) or false
   if not (storage.fabric_job and storage.fabric_job.prepared) then S.clear(sf,area.edit_bounds);floor(sf,area.edit_bounds,'refined-concrete') end
   clear_origin(area) -- rebuilt below by M.underlay, after the template's own parts
-  area.groups={};area.excluded={}
-  S.place(sf,player.force,own or t.snapshot,area.center)
+  area.groups={};area.excluded={};area.blocked={}
+  -- Own objects a built reference pushed off their spot are kept aside (area.displaced) and put back here on every
+  -- re-render; the references placed below take the spots they still need. So removing the reference, or showing it
+  -- only as preview, brings the objects back. Stitch and Discard end it.
+  local draw=own or t.snapshot
+  if not own then area.displaced=nil end
+  local aside=own and area.displaced
+  if aside and aside.entities[1] then
+    draw=S.copy(own);draw.entities=draw.entities or {}
+    local top=0;for _,e in ipairs(draw.entities) do top=math.max(top,e.entity_number or 0) end
+    for _,e in ipairs(aside.entities) do local c=S.copy(e);c.entity_number=e.entity_number+top;draw.entities[#draw.entities+1]=c end
+    if aside.wires[1] then draw.wires=draw.wires or {};for _,w in ipairs(aside.wires) do draw.wires[#draw.wires+1]={w[1]+top,w[2],w[3]+top,w[4]} end end
+  end
+  S.place(sf,player.force,draw,area.center)
   for _,ref in ipairs(t.children) do
     prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
     for _,layer in ipairs(ref.preview_only and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
-      for _,e in ipairs(S.place(sf,player.force,S.transform(layer.snapshot,ref),area.center)) do
+      -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
+      -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
+      local snap=S.transform(layer.snapshot,ref);local refused={}
+      for _,e in ipairs(snap.entities or {}) do
+        local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+        if not sf.can_place_entity{name=e.name,position=p,direction=e.direction or 0,force=player.force,
+          build_check_type=defines.build_check_type.manual} then
+          refused[p.x..','..p.y]=true;area.blocked[#area.blocked+1]=S.copy(e)
+        end
+      end
+      for _,e in ipairs(S.place(sf,player.force,snap,area.center,function(p) return not refused[p.x..','..p.y] end)) do
         group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
       end
     end
@@ -375,11 +400,20 @@ function M.render_editor(player,t,own)
     area.review_observed=nil
   end
   t.draft_dirty=was_dirty
-  -- A built reference takes the spots it needs; the template's own objects standing there are gone. Say so.
-  if own and next(area.excluded) then
-    local lost=#(own.entities or {})-#(S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded).entities or {})
-    if lost>0 then player.print('[Fabric] A built reference replaced '..lost..(lost==1 and ' object' or ' objects')..' of '..t.name
-      ..'; they now count as deleted. "Discard Changes" brings them back. To only see a template while building, reference it with "Only as Preview".') end
+  if own then
+    local function key(e) return e.name..'@'..e.position.x..','..e.position.y end
+    local standing={}
+    for _,e in ipairs(S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded).entities or {}) do standing[key(e)]=true end
+    local before={};for _,e in ipairs(aside and aside.entities or {}) do before[key(e)]=true end
+    local lost,numbers,fresh={},{},0
+    for _,e in ipairs(draw.entities or {}) do
+      if not standing[key(e)] then lost[#lost+1]=S.copy(e);numbers[e.entity_number]=true;if not before[key(e)] then fresh=fresh+1 end end
+    end
+    local wires={}
+    for _,w in ipairs(draw.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=S.copy(w) end end
+    area.displaced=next(area.excluded) and lost[1] and {entities=lost,wires=wires} or nil
+    if area.displaced and fresh>0 then player.print('[Fabric] A built reference still took the place of '..fresh..(fresh==1 and ' object' or ' objects')..' of '..t.name
+      ..'. They are set aside and come back when the reference is removed.') end
   end
   if player.surface==sf and S.inside(player.position,area.edit_bounds) then M.underlay(player,t) else clear_underlay(area) end
 end
