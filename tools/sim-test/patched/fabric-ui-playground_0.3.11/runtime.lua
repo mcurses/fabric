@@ -684,6 +684,30 @@ local function adopt_legacy_world_baseline(cell,current,observed,sources)
   cell.observed,cell.owners=adopted,owners
 end
 
+-- Objects left out in the strip outside every instance belong to no instance that could list them. They are
+-- taken out of what Fabric remembers as built there, so every later Stitch tries them again.
+function M.settle_left_out(job)
+  local skipped=job.skipped and job.skipped[0]
+  local db=M.store()
+  if not (skipped and next(skipped) and db.world_outer_generation) then return end
+  local parts={}
+  for _,part in ipairs(db.world_outer_generation) do
+    local snapshot=S.copy(part.snapshot)
+    local kept,numbers={},{}
+    for _,e in ipairs(snapshot.entities or {}) do
+      if not skipped[Builder.spec_key(e,part.center)] then kept[#kept+1]=e;numbers[e.entity_number]=true end
+    end
+    local wires={}
+    for _,w in ipairs(snapshot.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=w end end
+    snapshot.entities,snapshot.wires=kept,wires
+    local copy={};for k,v in pairs(part) do copy[k]=v end
+    copy.snapshot=snapshot
+    parts[#parts+1]=copy
+  end
+  db.world_outer_generation=parts
+  db.world_outer_signature=tostring(db.world_outer_signature)..'#left-out'
+end
+
 function M.scan_patches(cells)
   local db=M.store()
   for _,cell in ipairs(cells or db.cells) do
@@ -714,6 +738,25 @@ function M.scan_patches(cells)
         end
         changes=own
       end
+      -- An object the template wants here that was left out because it did not fit: the change says so, and it
+      -- belongs to the reference that wants the object, not to whichever footprint lies nearest.
+      local wanted_by={}
+      if cell.left_out and next(cell.left_out) then
+        local seen={}
+        for _,c in ipairs(changes) do
+          local id=c.kind=='Deleted' and not c.before_observation and Builder.spec_key(c.before,cell.center)
+          if id and cell.left_out[id] then c.left_out=cell.left_out[id];seen[id]=true end
+        end
+        for id in pairs(cell.left_out) do if not seen[id] then cell.left_out[id]=nil end end
+        if next(seen) then
+          for _,ref in ipairs(cell.items) do if not ref.neighbor then
+            for _,e in ipairs(M.reference_snapshot(cell,ref).entities or {}) do
+              local id=Builder.spec_key(e,cell.center)
+              if seen[id] then wanted_by[id]=ref.id end
+            end
+          end end
+        end
+      end
       local old={};local footprints={}
       for _,ref in ipairs(cell.items) do if not ref.neighbor then footprints[ref.id]=S.bounds(M.reference_snapshot(cell,ref)) end end
       for _,ref in ipairs(cell.items) do
@@ -722,7 +765,7 @@ function M.scan_patches(cells)
       end
       for _,c in ipairs(changes) do
         local e=c.before or c.after
-        local owner=cell.owners and cell.owners[e.name..'@'..D.key(e)] or old[D.key(e)]
+        local owner=(c.left_out and wanted_by[Builder.spec_key(e,cell.center)]) or (cell.owners and cell.owners[e.name..'@'..D.key(e)]) or old[D.key(e)]
         if not owner then
           local distance=math.huge
           for _,ref in ipairs(cell.items) do if not ref.neighbor then
@@ -801,7 +844,7 @@ function M.apply_world_changes(cell,changes,reverse)
       end
       -- Reset explicitly restores an authored piece, so bind its exact runtime unit
       -- to the existing baseline instead of treating it as a foreign replacement.
-      if after and reverse and cell.observed and c.before_observation then
+      if after and reverse and cell.observed and (c.before_observation or c.left_out) then
         local restored=S.find(sf,after,cell.center)
         if restored then cell.observed[after.entity_number]=S.observe(restored) end
       end
@@ -809,8 +852,24 @@ function M.apply_world_changes(cell,changes,reverse)
   end
 end
 -- Why Discard or Stitch cannot take these changes back, found before anything is touched.
-local function world_change_blocker(cell,changes)
+local function world_change_blocker(cell,changes,commit)
   local sf=M.store().world_surface
+  -- Discarding "No room" builds the object the template wants. What stands in its way is never replaced for it,
+  -- unless that object is itself a local change discarded in the same step.
+  local going={}
+  for _,c in ipairs(changes) do
+    local target=not c.tile and c.after and c.after_observation and S.find(sf,c.after,cell.center)
+    if target then going[target]=true end
+  end
+  for _,c in ipairs(changes) do
+    if c.left_out and not commit then
+      local cause=Builder.in_the_way(sf,game.forces.player,c.before,cell.center,going)
+      if cause then
+        return prototypes.entity[c.before.name].localised_name,' at ('..(c.before.position.x+cell.center.x)..', '..(c.before.position.y+cell.center.y)
+          ..') still has no room: '..cause..' is in the way. Remove it there first'
+      end
+    end
+  end
   for _,c in ipairs(changes) do
     local before,after=c.after,c.before
     if not c.tile and before and c.after_observation then
@@ -825,7 +884,7 @@ local function world_change_blocker(cell,changes)
   end
 end
 function M.patch_action(player,cell,ref,changes,commit)
-  local what,why=world_change_blocker(cell,changes)
+  local what,why=world_change_blocker(cell,changes,commit)
   if what then
     player.print({'','[Fabric] ',commit and 'Stitch' or 'Discard',' refused: ',what,why,'. Nothing was changed.'})
     return

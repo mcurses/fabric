@@ -101,7 +101,12 @@ function M.show(player,state,id)
   for i,c in ipairs(state.review_changes) do
     local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame',tags={override_change=true,id=id,change=i}}
     row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
-    row.add{type='label',caption=c.kind,style='bold_label'}.style.width=78
+    local kind=row.add{type='label',caption=c.left_out and 'No room' or c.kind,style='bold_label'}
+    kind.style.width=78
+    if c.left_out then
+      kind.tooltip='The template has this object, but here it was left out: '..c.left_out
+        ..'. Nothing was removed for it. Clear the spot and discard this change to build it.'
+    end
     local function icon(e)
       if e then row.add{type='sprite',sprite=(c.tile and 'tile/' or 'entity/')..e.name}.style.size=26 end
     end

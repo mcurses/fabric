@@ -90,6 +90,27 @@ function M.tick(dispatch,complete,rejected)
           local more=#list>8 and (' and '..(#list-8)..' more') or ''
           player.print('[Fabric] Left where it is, not removed: '..table.concat(list,', ',1,math.min(8,#list))..more..'.')
         end
+        if job.skipped then
+          -- Said where it happened, with a map link per place and a red frame on the spot for ten minutes.
+          local list,n,inside={},0,0
+          local surface=R.store().world_surface
+          for cell_id,cell in pairs(job.skipped) do
+            for _,entry in pairs(cell) do
+              n=n+1;if cell_id~=0 then inside=inside+1 end
+              local at=entry.spec.position
+              if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..entry.cause..')' end
+              rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
+                left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}
+            end
+          end
+          table.sort(list)
+          R.settle_left_out(job)
+          player.print('[Fabric] The work is done, but '..n..(n==1 and ' object has' or ' objects have')..' no room and '..(n==1 and 'was' or 'were')
+            ..' left out. Nothing was removed for '..(n==1 and 'it' or 'them')..': '
+            ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
+            ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and discard that change to build the object. ' or '')
+            ..(n>inside and 'What lies outside an instance is tried again with the next Stitch.' or ''))
+        end
         if job.element and job.element.valid then job.element.enabled=true;if job.caption then job.element.caption=job.caption end end
         local panel=screen and screen.fabric_loading;if panel then panel.destroy() end
         storage.fabric_job=nil

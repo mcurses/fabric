@@ -201,7 +201,69 @@ function M.ready_to_place(surface, force, task)
   return false
 end
 
+-- An object of a template that does not fit in one place (something else stands there) is left out in that place
+-- and the work goes on: nothing is deleted and nothing gets stuck. The cell remembers the object as wanted but
+-- missing, so the instance lists it as a local difference, and the player is told what stands where.
+-- Only running work can leave something out; a direct call without a job still stops with the reason.
+local function leave_out(part, id, entity, cause)
+  local job = storage.fabric_job
+  if not job then return false end
+  local cell = part.cell or 0
+  job.skipped = job.skipped or {}
+  job.skipped[cell] = job.skipped[cell] or {}
+  if not job.skipped[cell][id] then
+    local spec = S.copy(entity)
+    spec.position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
+    job.skipped[cell][id] = {spec = spec, cause = tostring(cause)}
+  end
+  return true
+end
+function M.left_out(cell_id)
+  local job = storage.fabric_job
+  return job and job.skipped and job.skipped[cell_id] or {}
+end
+
+-- What stands in the way of this object here, as text; nil when nothing foreign does.
+local function in_the_way(surface, force, entity, center, ignore)
+  local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
+  local found, seen = {}, {}
+  local proto = prototypes.entity[entity.name]
+  local rail = proto.type:find('rail', 1, true)
+  local function note(actual)
+    if not actual.valid or #found >= 2 or (ignore and ignore[actual]) then return end
+    local ghost = actual.type == 'entity-ghost'
+    if ghost and actual.force.name == 'Fabric Preview' then return end
+    local label = (ghost and 'a ghost of ' .. actual.ghost_name or actual.name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
+    if not seen[label] then seen[label] = true; found[#found + 1] = label end
+  end
+  -- By position alone the search finds whatever covers the spot (a roboport whose centre is two tiles away).
+  for _, actual in ipairs(surface.find_entities_filtered{position = at}) do
+    local kind = actual.type == 'entity-ghost' and actual.ghost_type or actual.type
+    if not (rail and kind:find('rail', 1, true)) and actual.type ~= 'character' then note(actual) end
+  end
+  if not found[1] and not surface.can_place_entity{name = entity.name, position = at, direction = entity.direction,
+    force = force, build_check_type = defines.build_check_type.manual} then
+    local box, quarter = proto.collision_box, (entity.direction or 0) % 8 == 4
+    local w = math.max(.4, (quarter and box.right_bottom.y - box.left_top.y or box.right_bottom.x - box.left_top.x) / 2 - .05)
+    local h = math.max(.4, (quarter and box.right_bottom.x - box.left_top.x or box.right_bottom.y - box.left_top.y) / 2 - .05)
+    -- A slanted or curved rail covers more ground than its box says.
+    if rail then w, h = w + 2, h + 2 end
+    for _, actual in ipairs(surface.find_entities_filtered{area = {{at.x - w, at.y - h}, {at.x + w, at.y + h}}}) do
+      local ghost = actual.type == 'entity-ghost'
+      local kind = ghost and actual.ghost_type or actual.type
+      -- A signal or stop is also refused while its rail is missing; only a found object is a cause.
+      if prototypes.entity[ghost and actual.ghost_name or actual.name].collision_mask.layers.object
+        and not (rail and kind:find('rail', 1, true)) then note(actual) end
+    end
+  end
+  return found[1] and table.concat(found, ', ') or nil
+end
+
+M.in_the_way = in_the_way
+M.spec_key = key
+
 function M.place(surface, force, part, receipts, deferred_rails)
+  local skip = {}
   local pending = S.copy(part.snapshot)
   pending.entities = {}
   local expected, included = {}, {}
@@ -219,12 +281,18 @@ function M.place(surface, force, part, receipts, deferred_rails)
         if occupant.valid and world_key(occupant) == id
           and not (occupant.type == 'entity-ghost' and occupant.force.name == 'Fabric Preview'
             and occupant.tags and occupant.tags.fabric_preview) then
-          blocked(id, 'unclaimed unit ' .. tostring(occupant.unit_number) .. ' of force ' .. occupant.force.name)
+          if leave_out(part, id, entity, 'the same object already stands there and is not this instance\'s') then
+            skip[id] = true
+          else
+            blocked(id, 'unclaimed unit ' .. tostring(occupant.unit_number) .. ' of force ' .. occupant.force.name)
+          end
         end
       end
       receipts[id] = nil
-      expected[id], included[entity.entity_number] = true, true
-      pending.entities[#pending.entities + 1] = entity
+      if not skip[id] then
+        expected[id], included[entity.entity_number] = true, true
+        pending.entities[#pending.entities + 1] = entity
+      end
     end
   end
   local wires = {}
@@ -233,14 +301,57 @@ function M.place(surface, force, part, receipts, deferred_rails)
   end
   pending.wires = wires
   local produced = {}
-  for _, placed in ipairs(S.place(surface, force, pending, part.center, nil, true)) do
-    if placed.valid then
-      local id = world_key(placed)
-      if expected[id] and placed.force == force then
-        receipts[id] = placed
-      else
-        produced[#produced + 1] = placed.type .. ' ' .. id
+  local function paste()
+    for _, placed in ipairs(S.place(surface, force, pending, part.center, nil, true)) do
+      if placed.valid then
+        local id = world_key(placed)
+        if expected[id] and placed.force == force then
+          receipts[id] = placed
+        else
+          produced[#produced + 1] = placed.type .. ' ' .. id
+        end
       end
+    end
+  end
+  local function stands(entity, id)
+    local placed = receipts[id]
+    if not (placed and placed.valid) then return false end
+    if placed.type ~= 'entity-ghost' then return true end
+    local kind = prototypes.entity[entity.name].type
+    return (part.ghosts and part.ghosts[entity.entity_number]) or (deferred_rails and (kind:find('rail', 1, true) or kind == 'train-stop')) or false
+  end
+  paste()
+  -- One object that does not fit makes the game refuse the whole layer. Those with something in their way are
+  -- left out and the rest is pasted again, until nothing new turns up.
+  if storage.fabric_job then
+    for _ = 1, 4 do
+      local found = false
+      for _, entity in ipairs(pending.entities) do
+        local id = key(entity, part.center)
+        if not skip[id] and not stands(entity, id) then
+          local cause = in_the_way(surface, force, entity, part.center)
+          if cause and leave_out(part, id, entity, cause .. ' is in the way') then
+            skip[id], found = true, true
+            local ghost = receipts[id]
+            if ghost and ghost.valid and ghost.type == 'entity-ghost' then ghost.destroy() end
+            receipts[id] = nil
+          end
+        end
+      end
+      if not found then break end
+      local rest, kept = {}, {}
+      for _, entity in ipairs(pending.entities) do
+        local id = key(entity, part.center)
+        if not skip[id] and not stands(entity, id) then rest[#rest + 1] = entity; kept[entity.entity_number] = true end
+      end
+      pending.entities = rest
+      local rest_wires = {}
+      for _, wire in ipairs(pending.wires or {}) do
+        if kept[wire[1]] and kept[wire[3]] then rest_wires[#rest_wires + 1] = wire end
+      end
+      pending.wires = rest_wires
+      if not rest[1] then break end
+      paste()
     end
   end
   for _, entity in ipairs(part.snapshot.entities) do
@@ -248,7 +359,9 @@ function M.place(surface, force, part, receipts, deferred_rails)
     local placed = receipts[id]
     local allow_ghost = part.ghosts and part.ghosts[entity.entity_number]
     local prototype = prototypes.entity[entity.name]
-    if allow_ghost and (not placed or not placed.valid)
+    if skip[id] then
+      -- left out above
+    elseif allow_ghost and (not placed or not placed.valid)
       and (prototype.type == 'rail-signal' or prototype.type == 'rail-chain-signal')
       and not next(entity.control_behavior or {}) and not next(entity.tags or {}) then
       placed = surface.create_entity{
@@ -259,11 +372,19 @@ function M.place(surface, force, part, receipts, deferred_rails)
       }
       if placed and world_key(placed) == id then receipts[id] = placed end
     end
-    local deferred=deferred_rails and receipts[id]==placed and placed and placed.valid
+    local deferred=not skip[id] and deferred_rails and receipts[id]==placed and placed and placed.valid
       and placed.type=='entity-ghost'
       and (prototype.type:find('rail',1,true) or prototype.type=='train-stop')
-    if deferred then
+    if skip[id] then
+      -- left out above
+    elseif deferred then
       deferred_rails[id]={entity=placed,cell=part.cell,required=not allow_ghost}
+    elseif (not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost'))
+      and next(skip) and leave_out(part, id, entity, 'it needs an object that was left out here') then
+      -- A signal whose rail was left out, a part the game refuses without its neighbour.
+      skip[id] = true
+      if placed and placed.valid and placed.type == 'entity-ghost' then placed.destroy() end
+      receipts[id] = nil
     elseif not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost') then
       local position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y}
       local occupants = {}
@@ -883,16 +1004,19 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
     last_id = math.max(last_id, entity.entity_number)
   end
 
-  local expected, expected_count = {}, 0
+  local left_out = M.left_out(cell.id)
+  local expected, expected_count, planned, missing = {}, 0, {}, {}
   for _,part in ipairs(plan.parts) do
     for _,entity in ipairs(part.snapshot.entities) do
       local id = key(entity, part.center)
-      assert(not expected[id], 'Fabric placement plan repeats ' .. id)
-      expected[id] = true
+      assert(not planned[id], 'Fabric placement plan repeats ' .. id)
+      planned[id] = true
       expected_count = expected_count + 1
+      if left_out[id] then missing[#missing + 1] = id else expected[id] = true end
     end
   end
   assert(expected_count == plan.count, 'Fabric placement plan has an inconsistent entity count')
+  expected_count = expected_count - #missing
 
   local indexes, owned, additions = {}, {}, {}
   local confirmed, confirmed_units, confirmed_count = {}, {}, 0
@@ -984,6 +1108,21 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
   for _, record in ipairs(additions) do
     retained[#retained + 1] = record.entity
     cell.observed[record.entity.entity_number] = record.observed
+  end
+  -- What was left out belongs to what this place should hold, but no object of the cell stands for it: the
+  -- instance then lists it as a local difference, and Fabric never treats what stands there as its own.
+  table.sort(missing)
+  for _, id in ipairs(missing) do
+    if not known[id] then
+      last_id = last_id + 1
+      local copy = S.copy(left_out[id].spec)
+      copy.entity_number = last_id
+      copy.position = {x = copy.position.x - cell.center.x, y = copy.position.y - cell.center.y}
+      retained[#retained + 1] = copy
+      cell.observed[last_id] = nil
+      cell.left_out = cell.left_out or {}
+      cell.left_out[id] = left_out[id].cause
+    end
   end
   if #plan.tiles > 0 then
     local tiles = {}
