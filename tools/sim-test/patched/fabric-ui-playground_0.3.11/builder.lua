@@ -276,6 +276,44 @@ function M.place(surface, force, part, receipts, deferred_rails)
           if label and not seen[label] then seen[label] = true; occupants[#occupants + 1] = label end
         end
       end
+      if not occupants[1] then
+        -- Nothing covers this spot, yet the step built nothing: one object that does not fit refuses the whole
+        -- layer, and the first missing one is not the one in the way. Look through the layer for those the game
+        -- refuses and name what reaches into their ground (rails and signals share ground with rails).
+        local causes = {}
+        for _, other in ipairs(part.snapshot.entities) do
+          local other_id = key(other, part.center)
+          local standing = receipts[other_id]
+          if not (standing and standing.valid) and #causes < 3 and not causes[other_id] then
+            local at = {x = other.position.x + part.center.x, y = other.position.y + part.center.y}
+            if not surface.can_place_entity{name = other.name, position = at, direction = other.direction, force = force,
+              build_check_type = defines.build_check_type.manual} then
+              local proto = prototypes.entity[other.name]
+              local box, quarter = proto.collision_box, (other.direction or 0) % 8 == 4
+              local w = math.max(.4, (quarter and box.right_bottom.y - box.left_top.y or box.right_bottom.x - box.left_top.x) / 2 - .05)
+              local h = math.max(.4, (quarter and box.right_bottom.x - box.left_top.x or box.right_bottom.y - box.left_top.y) / 2 - .05)
+              local rail = proto.type:find('rail', 1, true)
+              -- A slanted or curved rail covers more ground than its box says.
+              if rail then w, h = w + 2, h + 2 end
+              local found = {}
+              for _, actual in ipairs(surface.find_entities_filtered{area = {{at.x - w, at.y - h}, {at.x + w, at.y + h}}}) do
+                local ghost = actual.type == 'entity-ghost'
+                local kind = ghost and actual.ghost_type or actual.type
+                if prototypes.entity[ghost and actual.ghost_name or actual.name].collision_mask.layers.object
+                  and not (rail and kind:find('rail', 1, true)) and #found < 2 then
+                  found[#found + 1] = (ghost and 'ghost ' or '') .. world_key(actual)
+                end
+              end
+              -- A signal or stop is also refused while its rail is missing; only a found object is a cause.
+              if found[1] then causes[#causes + 1] = table.concat(found, ', ') .. ' is in the way of ' .. other_id end
+            end
+          end
+        end
+        if causes[1] then
+          error('Fabric could not build here: ' .. table.concat(causes, '; ')
+            .. '. Remove it there (or build around it), then press Retry.')
+        end
+      end
       if occupants[1] then
         error('Fabric could not build ' .. id .. ': ' .. table.concat(occupants, ', ')
           .. ' is in the way. Remove it there (or build around it), then press Retry.')
@@ -346,13 +384,6 @@ end
 local native_removable={
   inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
 }
--- Instant build without a saved retirement destroys these directly, as the
--- retirement path does: no stored robots, trains or rail supports to return.
-local direct_removable={
-  inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
-  pipe=true,['pipe-to-ground']=true,pump=true,radar=true,
-  ['infinity-container']=true,['infinity-pipe']=true,
-}
 local ground_rails={
   ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
 }
@@ -398,6 +429,16 @@ local function cybersyn_private_wires(entity)
   return private
 end
 
+-- "Leave it there" on the panel of stopped work: the step that stopped goes on without removing what cannot be
+-- removed. Such an object stays in the World as it is and is listed to the player when the work is done.
+local function left_in_place(id,reason)
+  local job=storage.fabric_job
+  if not (reason and job and job.leave_at==job.index) then return false end
+  job.left=job.left or {}
+  if not job.left[id] then job.left[id]=tostring(reason) end
+  return true
+end
+
 local function removal_blocker(entity, allowed_wires, native, already_owned, instant, explicit)
   -- Vanilla roboports may be mined by the native network, which returns their
   -- stored robots and items. Instant removal cannot meet that contract.
@@ -407,21 +448,25 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   local instant_policy, instant_rail
   if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
   if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
-  local direct = not native and not instant and (direct_removable[entity.type] or ground_rails[entity.name])
+  -- Instant build without a saved retirement destroys the object directly. Any kind may go that Factorio lets go
+  -- and that holds nothing: a list of kinds stopped a whole Stitch at the first storage tank (Max, 2026-11-29).
+  local direct = not native and not instant
   if direct then
     if ground_rails[entity.name] and not entity.can_be_destroyed() then return 'a train occupies the rail' end
-    if entity.get_fluid_count() > 0 then return 'it still contains fluid' end
-    if entity.type == 'inserter' and entity.held_stack.valid_for_read then return 'its hand contains items' end
+    local reason = InstantRetirement.reason(entity)
+    if reason then return reason end
   end
   -- Named by the player in Discard or Stitch: any kind may go that Factorio lets go
   -- and that holds nothing (checked below).
   local named = explicit and entity.can_be_destroyed()
-  if not (removable[entity.type] or native_policy or instant_policy or direct or named)
-    or not (entity.minable or ((instant_rail or native_rail) and entity.minable_flag)) then
-    return native and 'its prototype has no verified Fabric deconstruction policy' or 'Instant build cannot remove this kind of object (switch Instant build off and robots can)'
+  if not (removable[entity.type] or native_policy or instant_policy or direct or named) then
+    return 'its prototype has no verified Fabric deconstruction policy'
+  end
+  if not (entity.minable or ((instant_rail or native_rail) and entity.minable_flag)) then
+    return 'the game does not let it be taken away while something rests on it or it is locked'
   end
   if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
-  if (native_stop or ((instant or explicit) and entity.name == 'train-stop'))
+  if (native_stop or ((instant or explicit or direct) and entity.name == 'train-stop'))
     and (entity.get_stopped_train() or #entity.get_train_stop_trains() > 0) then
     return 'a train is stopped or scheduled here'
   end
@@ -581,8 +626,10 @@ local function plan_outer_removals(receipts,removed,force,would_transfer,native,
     local entity=receipts[id]
     if entity and entity.valid and entity.force==force and world_key(entity)==id and not would_transfer(id,entity) then
       local reason=removal_blocker(entity,nil,native,owns_removal and owns_removal(entity),instant)
-      assert(not reason,'Fabric kept '..id..' because '..tostring(reason))
-      targets[id]=entity
+      if not left_in_place(id,reason) then
+        assert(not reason,'Fabric kept '..id..' because '..tostring(reason))
+        targets[id]=entity
+      end
     end
   end
   return ids,targets
@@ -689,15 +736,17 @@ local function plan_removal(cell,plan,current,observed,sources,native,owns_remov
       or (instant and matches_instant_authored(cell,record,target,id,previous))) then
       assert((cell.owners or {})[record.name .. '@' .. D.key(record)], 'Fabric cannot prove ownership of ' .. id)
       local reason = removal_blocker(target.entity,allowed_wires,native,owns_removal and owns_removal(target.entity),instant)
-      assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '. Use /fabric retry when ready.')
-      local removal={id=id,entity=target.entity}
-      if instant then
-        removal.allowed_wires=allowed_wires
-        removal.cell=cell.id
-        removal.signature=signature
-        removal.observation=observed[record.entity_number]
+      if not left_in_place(id,reason) then
+        assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '. Use /fabric retry when ready.')
+        local removal={id=id,entity=target.entity}
+        if instant then
+          removal.allowed_wires=allowed_wires
+          removal.cell=cell.id
+          removal.signature=signature
+          removal.observation=observed[record.entity_number]
+        end
+        removals[#removals+1]=removal
       end
-      removals[#removals+1]=removal
     end
   end
   return wires,removals

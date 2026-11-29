@@ -700,7 +700,7 @@ end
 job_button=function(e)
   local element=e.element
   local action=not e.command and element and element.valid and element.tags.action
-  if action~='job_dismiss' and action~='job_retry' then return false end
+  if action~='job_dismiss' and action~='job_retry' and action~='job_leave' then return false end
   local player=game.get_player(e.player_index)
   local job=storage.fabric_job
   if not player then return true end
@@ -709,6 +709,9 @@ job_button=function(e)
   safe(player,function()
     if action=='job_dismiss' then dismiss_failure()
     else
+      if action=='job_leave' and job and job.error and not job.command_failed then
+        job.leave_at=job.index
+      end
       retry_active_job()
       local panel=player.gui.screen.fabric_loading
       if panel and panel.job_buttons then panel.job_buttons.destroy();panel.status.caption='Retrying…';if panel.reason then panel.reason.destroy() end end

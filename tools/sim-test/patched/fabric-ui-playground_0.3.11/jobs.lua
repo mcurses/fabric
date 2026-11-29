@@ -83,6 +83,13 @@ function M.tick(dispatch,complete,rejected)
         job.finishing=true
         if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
         complete(player,job)
+        if job.left then
+          local list={}
+          for id,reason in pairs(job.left) do list[#list+1]=id..' ('..reason..')' end
+          table.sort(list)
+          local more=#list>8 and (' and '..(#list-8)..' more') or ''
+          player.print('[Fabric] Left where it is, not removed: '..table.concat(list,', ',1,math.min(8,#list))..more..'.')
+        end
         if job.element and job.element.valid then job.element.enabled=true;if job.caption then job.element.caption=job.caption end end
         local panel=screen and screen.fabric_loading;if panel then panel.destroy() end
         storage.fabric_job=nil
@@ -154,12 +161,22 @@ function M.tick(dispatch,complete,rejected)
       panel.status.tooltip=M.plain(job.error)
       -- The reason is on the panel itself, not only in a tooltip and the chat: stopped work says why where it stopped.
       if panel.reason then panel.reason.destroy() end
-      local reason=panel.add{type='label',name='reason',caption=M.plain(job.error)}
+      local reason=panel.add{type='label',name='reason',caption=(M.plain(job.error):gsub(' Use /fabric retry when ready%.$',''))}
       reason.style.single_line=false;reason.style.width=300
-      if not panel.job_buttons then
+      -- Built anew at every stop: the reason, and with it the ways out, may differ from the stop before.
+      if panel.job_buttons then panel.job_buttons.destroy() end
+      do
         local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal'}
         if job.command_failed then buttons.add{type='button',caption='Dismiss',tags={action='job_dismiss'},tooltip='Drop the failed step and release the Fabric queue.'}
-        else buttons.add{type='button',caption='Retry',tags={action='job_retry'},tooltip='Retry the saved step.'} end
+        else
+          buttons.add{type='button',caption='Retry',tags={action='job_retry'},tooltip='Retry the saved step.'}
+          -- Retry alone is no way out when the reason does not go away: the object can also be left where it is.
+          local kept=job.error:match('Fabric kept (%S+) because')
+          if kept then
+            buttons.add{type='button',caption='Leave it there',tags={action='job_leave'},
+              tooltip='Go on without removing '..kept..' (and whatever else of this step cannot be removed). It stays in the World as it is; everything else is still done.'}
+          end
+        end
       end
     end
     if job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
