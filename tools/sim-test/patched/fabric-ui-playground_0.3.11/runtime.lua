@@ -679,6 +679,15 @@ function M.patch_action(player,cell,ref,changes,commit)
     player.print({'','[Fabric] ',commit and 'Stitch' or 'Discard',' refused: ',what,why,'. Nothing was changed.'})
     return
   end
+  -- An object taken away by hand can have lost its owner record (removing another template from the
+  -- instance rebuilds the records from what stands). It comes back now, so it is this placement's again.
+  cell.owners=cell.owners or {}
+  for _,c in ipairs(changes) do
+    if not c.tile and c.before then
+      local owner_key=c.before.name..'@'..D.key(c.before)
+      cell.owners[owner_key]=cell.owners[owner_key] or ref.id
+    end
+  end
   if commit then
     assert(not ref.neighbor,'Open the neighbor to edit its source templates.')
     assert(not next(ref.slot_assignments or {}),'Edit the filled slot templates directly in the collection to stitch their changes.')
