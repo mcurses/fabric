@@ -18,6 +18,13 @@ local function standing(surface,force,e,p)
     if g.position.x==p.x and g.position.y==p.y and g.direction==(e.direction or 0) and g.unit_number then return g end
   end
 end
+-- The game removes a ghost the moment the player builds something on its spot. Puts back the ghosts of `snapshot`
+-- that no longer stand, so a preview keeps showing what belongs there (and what it collides with). Ghosts that
+-- still stand are left alone and not counted again. Returns only the ghosts it made.
+function M.restore(surface,snapshot,center)
+  local force=game.forces['Fabric Preview'];if not force then return {} end
+  return M.show(surface,snapshot,center,function(e,p) return not standing(surface,force,e,p) end)
+end
 function M.show(surface,snapshot,center,filter)
   local force=game.forces['Fabric Preview'] or game.create_force('Fabric Preview')
   local ghosts={};local held=shares()

@@ -282,6 +282,7 @@ function M.preview(player,state,id,preset_index)
       world.draw_placement_preview(player,state,snapshot,center)
     else
       state.preview_ghosts=ghosts.show(player.surface,snapshot,center)
+      if draft.parent then runtime.preview_conflicts(draft.parent) end
     end
     if draft.template and draft.template.id==id then M.conflicts(player,state,snapshot,center) end
   end

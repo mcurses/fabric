@@ -341,7 +341,13 @@ handle_click=function(e)
     elseif a=='slot_picker_close' then local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;Slots.preview_drafts(p,s)
     elseif a=='slot_assign' then
       local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;world.clear(s)
-      Slots.draft(p,s,t.id,t.slot,e.data.value);ui.refresh_rows(p,s)
+      Slots.draft(p,s,t.id,t.slot,e.data.value)
+      -- In a template editor the choice takes effect at once, like every edit there: the reference is then drawn
+      -- with it (as ghosts or built) and checked for conflicts. Only the World keeps the choice as a draft until
+      -- Apply, because there it costs building.
+      local draft=s.parent_template and s.pending_slots and s.pending_slots[t.id]
+      if draft then s.pending_slots[t.id]=nil;world.clear(s);R.assign_slots(p,s,t.id,draft.assignments) end
+      ui.refresh_rows(p,s)
     elseif a=='slot_apply' then
       local draft=s.pending_slots and s.pending_slots[t.id];world.clear(s)
       if draft then R.assign_slots(p,s,t.id,draft.assignments);s.pending_slots[t.id]=nil end
@@ -609,6 +615,13 @@ local function mark_workspace_dirty(surface)
     storage.fabric_job[key]=true
   else
     for _,s in pairs(storage.players or {}) do s[key]=true end
+  end
+  -- Something was built or removed in a template editor: the conflict marks are checked again on the next tick,
+  -- not only with the slow regular pass.
+  if key=='template_dirty' then
+    for _,s in pairs(storage.players or {}) do
+      local t=s.parent_template;if t and t.area then t.area.conflicts_due=true end
+    end
   end
 end
 

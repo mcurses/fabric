@@ -192,7 +192,7 @@ function M.instance_status(player,state)
     local conflicts=panel.add{type='label',name='conflicts',caption=''}
     conflicts.style.single_line=false;conflicts.style.maximal_width=220
   end
-  if template and game.tick%90==0 then
+  if template and (game.tick%90==0 or (template.area and template.area.conflicts_due)) then
     local fine,why=pcall(runtime.preview_conflicts,template)
     if not fine and state.conflict_error~=why then state.conflict_error=why;log('[Fabric] preview conflicts: '..tostring(why)) end
   end

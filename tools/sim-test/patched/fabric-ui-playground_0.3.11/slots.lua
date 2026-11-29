@@ -223,6 +223,7 @@ function M.preview_drafts(player,state,hover)
       end
     end
   end
+  if state.parent_template then runtime().preview_conflicts(state.parent_template) end
 end
 function M.draft(player,state,id,index,value)
   local ref;for _,r in ipairs(state.items or {}) do if r.id==id then ref=r end end

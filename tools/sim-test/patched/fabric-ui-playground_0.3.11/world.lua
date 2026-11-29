@@ -35,6 +35,7 @@ function M.clear(state)
   state.highlight_fills=nil
   state.highlight_id=nil
   state.hover_element=nil
+  if state.parent_template then R.preview_conflicts(state.parent_template) end -- the marks follow what is shown
 end
 function M.sync_previews(player,state)
   state.slot_preview_mode=Preview.sync(player,state.slot_preview_objects,state.slot_preview_mode)

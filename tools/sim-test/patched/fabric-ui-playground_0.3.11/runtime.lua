@@ -236,7 +236,7 @@ function M.check_dirty(t)
   return M.dirty(t)
 end
 local function clear_underlay(area)
-  G.clear(area.underlay);area.underlay={}
+  G.clear(area.underlay);area.underlay={};area.wanted=nil
 end
 -- The origin grid under a template is built for real in the editor, with power, so a template can be judged in
 -- place: is every part powered, is it inside roboport range. The grid's objects belong to no capture (excluded
@@ -333,17 +333,20 @@ function M.underlay(player,t,previews)
     if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
   end
   if area.built and area.origin_entities and area.blocked and area.blocked[1] then settle_blocked(player,t) end
+  -- What is shown is remembered beside the ghosts (area.wanted): the game removes a ghost when the player builds on
+  -- its spot, and exactly those spots are the conflicts. M.preview_conflicts puts such ghosts back.
+  area.wanted={}
+  local function show(snapshot)
+    area.wanted[#area.wanted+1]=snapshot
+    for _,ghost in ipairs(G.show(M.store().collection_surface,snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
+  end
   if t.show_underlay~=false then
     for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='ghost' then
-      for _,ghost in ipairs(G.show(M.store().collection_surface,S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref),area.center)) do area.underlay[#area.underlay+1]=ghost end
+      show(S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref))
     end end
   end
-  for _,layer in ipairs(Slots.author_layers(t,previews)) do
-    for _,ghost in ipairs(G.show(M.store().collection_surface,layer.snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
-  end
-  if area.blocked and area.blocked[1] then -- objects of built references that did not fit: always shown, they are a conflict
-    for _,ghost in ipairs(G.show(M.store().collection_surface,{entities=area.blocked},area.center)) do area.underlay[#area.underlay+1]=ghost end
-  end
+  for _,layer in ipairs(Slots.author_layers(t,previews)) do show(layer.snapshot) end
+  if area.blocked and area.blocked[1] then show({entities=S.copy(area.blocked)}) end -- objects of built references that did not fit: always shown, they are a conflict
   M.preview_conflicts(t)
 end
 -- A preview shows what will stand next to this template in the world. Where one of the template's own objects
@@ -352,17 +355,33 @@ function M.preview_conflicts(t)
   local area=t.area;if not area then return 0 end
   for _,mark in ipairs(area.conflict_marks or {}) do if mark.valid then mark.destroy() end end
   area.conflict_marks={};area.conflict_count=0
-  if not next(area.underlay or {}) then return 0 end
   local sf=M.store().collection_surface
+  area.conflicts_due=nil
+  local gone=false;for _,ghost in ipairs(area.underlay or {}) do if not ghost.valid then gone=true;break end end
+  if gone then
+    local kept={};for _,ghost in ipairs(area.underlay) do if ghost.valid then kept[#kept+1]=ghost end end
+    for _,snapshot in ipairs(area.wanted or {}) do for _,ghost in ipairs(G.restore(sf,snapshot,area.center)) do kept[#kept+1]=ghost end end
+    area.underlay=kept
+  end
+  -- Checked against every preview ghost that stands in the area now, whoever drew it (a reference, slot content,
+  -- the row or picker entry under the pointer, a placement being chosen), not against one drawer's own list.
+  local force=game.forces['Fabric Preview'];if not force then return 0 end
+  local shown=sf.find_entities_filtered{area=area.edit_bounds,type='entity-ghost',force=force}
+  if not shown[1] then return 0 end
   local function key(e) return e.name..'@'..e.position.x..','..e.position.y end
-  local origin={};for _,e in pairs(area.origin_entities or {}) do if e.valid then origin[key(e)]=true end end
+  -- Only the template's own objects are marked: what belongs to the base grid or to a built reference is not a
+  -- conflict of this template (a built reference's rails overlap its own refused parts all the time).
+  live_excluded(area);local foreign=area.excluded
   local seen={}
-  for _,ghost in ipairs(area.underlay) do
-    if ghost.valid and not sf.can_place_entity{name=ghost.ghost_name,position=ghost.position,direction=ghost.direction,
+  for _,ghost in ipairs(shown) do
+    -- The very same object standing on the spot is no conflict (the template has its own copy of it); without
+    -- this test the hidden helpers other mods keep beside such an object were marked.
+    local same=ghost.valid and sf.find_entity(ghost.ghost_name,ghost.position)
+    if ghost.valid and not (same and same.direction==ghost.direction) and not sf.can_place_entity{name=ghost.ghost_name,position=ghost.position,direction=ghost.direction,
       force='player',build_check_type=defines.build_check_type.manual} then
       for _,e in pairs(sf.find_entities_filtered{area=ghost.bounding_box}) do
         local id=key(e)
-        if e.type~='entity-ghost' and e.type~='character' and not origin[id] and not seen[id]
+        if e.type~='entity-ghost' and e.type~='character' and e.prototype.selectable_in_game and e.name~='fabric-editor-power' and not foreign[S.entity_key(e)] and not seen[id]
           and not (e.name==ghost.ghost_name and e.position.x==ghost.position.x and e.position.y==ghost.position.y) then
           seen[id]=true;area.conflict_count=area.conflict_count+1
           local box=e.bounding_box
