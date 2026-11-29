@@ -31,6 +31,15 @@ lists them).
 - Anything that can lose objects is data loss and outranks every other bug. Before and after every action that
   re-renders a template, its own objects must be the same set unless the player edited them.
 - Undoing a step restores the state before it: add a reference then remove it = nothing happened.
+- A click on the map means the template's own object. Where a preview ghost or a reference's object lies over an
+  own object, the own one is taken (`Slots.own_under`). *"wenn zwei Sachen auf der gleichen Stelle sind und eins
+  davon ist der Preview, dann meine ich nie das Preview, sondern das, was da in meinem Template … tatsächlich drin
+  ist"* (Max, 2026-11-29)
+- An own object identical to an object of a reference (same kind, spot, direction) stays the template's own. The
+  game lets one be pasted over the other; the reference then counted it as its own and the next Stitch deleted it
+  from the template (36 inserters of Science Exporter in Max's save). When the render changes who owns what, raise
+  `RENDER_REV` in `runtime.lua`: areas built before are rendered once more from the stored template, never while
+  they hold an unstitched edit.
 
 **The Template Library**
 
@@ -44,6 +53,17 @@ lists them).
   with one click, per reference with the eye on its row. Showing or hiding is display only: it is not a change, and
   the reference stays part of the template. *"If I reference a template, I want a simple toggle to show and hide it."*
   (Max, 2026-11-29)
+- Every reference can be shown in three ways, chosen on its row: hidden, as ghosts, or really built (so the game
+  shows its helpers for rails and stations). This too is display only: a preview that is built for a moment
+  stays a preview, a contained reference shown as ghosts stays contained, and Stitch stores neither. *"manchmal ist
+  es voll geil, wenn die Stationen … und die Rails wirklich gebaut sind … Aber dann will man das nur kurz haben und
+  dann wieder ausschalten"* (Max, 2026-11-29)
+- One preview ghost per spot, shared by everything that draws previews (underlay, row hover, slot preview): draw
+  with `G.show`, remove with `G.clear`, never destroy a preview ghost directly. Two drawers each placing their own
+  set left only signals and stations after one of them cleared: Max's "nur solange ich über den Button hover" bug.
+- A built reference is placed in an order that lets its parts fit: its rails first, then the rest, and what was
+  refused gets a second look once the base grid stands (`settle_blocked`). Checking everything before anything was
+  built refused every signal and station.
 - Everything of the base grid under a template can be removed and built over by the player: poles, roboports,
   radars, rail signals, whatever reaches into the template. What he builds there is the template's own, also when
   it is the same kind of object. Grid parts he removed come back with the next re-render where the spot is free;
@@ -112,3 +132,8 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - A rail ramp or rail support reads `minable == false` while elevated rails rest on it, although robots remove
   them in the right order. Test the entity's own `minable_flag` before refusing to remove one.
 - `find_entities_filtered{position=p}` finds what covers p; with `radius` it finds what is centred near p.
+- A second rail ghost on a spot that already has one is refused, while ghosts of signals and train stops stack.
+- A rail signal or train stop passes `can_place_entity` only when its rail stands. An inserter passes it on a spot
+  where an identical inserter stands, and the paste returns the standing one.
+- Building by script (`create_entity`) does not raise `on_built_entity`; a test that builds this way must set the
+  player's `template_dirty` itself or the edit is not seen.
