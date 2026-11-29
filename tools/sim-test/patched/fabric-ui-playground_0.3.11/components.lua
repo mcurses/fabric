@@ -1,5 +1,17 @@
 -- Shared runtime GUI primitives; use Factorio's native title/action styles.
 local M={icons={stitch="fabric-ui-stitch",submit="utility/export_slot",reset="utility/reset",reset_white="utility/reset_white",apply_white="utility/check_mark_white"}}
+-- Every pop-up that belongs to the Edit Instance / Edit Template window opens right beside it (left of it when the
+-- screen ends there). Returns false when that window is not on screen; the caller then keeps its own place.
+function M.beside(player,panel,width)
+  local root=player.gui.screen.fabric_ui_playground
+  if not (root and root.valid and root.visible) or panel==root then return false end
+  local scale=player.display_scale;local res=player.display_resolution
+  local x=root.location.x+428*scale
+  if x+width*scale>res.width then x=math.max(0,root.location.x-(width+8)*scale) end
+  panel.auto_center=false
+  panel.location={x=x,y=math.max(0,math.min(root.location.y,res.height-240*scale))}
+  return true
+end
 function M.reference_frame(parent,options)
   options=options or {};options.type='frame';options.style='train_schedule_station_frame'
   local row=parent.add(options);row.style.padding=4

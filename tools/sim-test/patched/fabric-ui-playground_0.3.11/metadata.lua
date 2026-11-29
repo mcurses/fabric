@@ -57,7 +57,7 @@ function M.show(player,state,creating)
   end
   local save=panel.add{type="button",caption=creating and "Sew new Template" or "Save",tags={action="metadata_save"}}
   save.style.width=348; save.style.height=36; save.style.top_margin=12
-  panel.auto_center=true
+  panel.auto_center=true;components.beside(player,panel,420)
   if creating then M.layout(player) end
 end
 function M.layout(player)
@@ -76,7 +76,7 @@ function M.new_category(player)
   components.titlebar(panel,{title="New Category",close_tags={action="category_close"}})
   panel.add{type="textfield",name="category_name",text=""}.style.width=288
   panel.add{type="button",caption="Create Category",tags={action="category_create"}}.style.width=288
-  panel.auto_center=true; panel.category_name.focus()
+  panel.auto_center=true;components.beside(player,panel,420); panel.category_name.focus()
 end
 function M.close_category(player) destroy(player,M.category_name) end
 function M.create_category(player,state)

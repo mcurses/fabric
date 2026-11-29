@@ -259,12 +259,9 @@ function M.pick(player,state,slot)
   local t=state.parent_template;if not t then return end
   state.anchor_pick={template_id=t.id,slot=slot}
   local panel=player.gui.screen.fabric_ui_metadata;if panel then panel.visible=false end
+  -- No window of its own: the anchor button in the Edit Template window shows that a click on the map is awaited.
   local old=player.gui.screen.fabric_anchor_prompt;if old then old.destroy() end
-  local prompt=player.gui.screen.add{type='frame',name='fabric_anchor_prompt',direction='vertical'}
-  C.titlebar(prompt,{title=slot>0 and ('Slot '..slot..' anchor') or 'Template anchor',close_tags={action='anchor_cancel'}})
-  prompt.add{type='label',caption='Click an owned entity in this template.'}
-  prompt.add{type='button',caption='Cancel',tags={action='anchor_cancel'}}
-  prompt.location={x=math.max(0,player.display_resolution.width-380*player.display_scale),y=80*player.display_scale}
+  pcall(function() player.create_local_flying_text{text=(slot>0 and ('Slot '..slot) or 'Template')..' anchor: click an object of this template',create_at_cursor=true} end)
 end
 function M.select(player,state,entity)
   local pick=state.anchor_pick;if not pick then return false end

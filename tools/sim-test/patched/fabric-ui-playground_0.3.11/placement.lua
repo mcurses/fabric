@@ -189,6 +189,7 @@ function M.show(player,state)
   else
     panel.auto_center=true
   end
+  components.beside(player,panel,372)
 end
 function M.fill_picker(player,state)
   local panel=player.gui.screen.fabric_template_picker;if not panel or not (state.slot_picker or state.placement) then return end
@@ -248,14 +249,9 @@ function M.picker(player,state,slot)
   else
     panel.auto_center=true
   end
+  components.beside(player,panel,372)
   -- Belongs to the Edit Instance / Edit Template window: open right beside it (left of it at the screen edge).
-  local root=player.gui.screen.fabric_ui_playground
-  if slot and root and root.visible then
-    local scale=player.display_scale;local width=player.display_resolution.width
-    local x=root.location.x+428*scale
-    if x+368*scale>width then x=math.max(0,root.location.x-368*scale) end
-    panel.auto_center=false;panel.location={x=x,y=root.location.y}
-  end
+  components.beside(player,panel,360)
   panel.search.focus()
 end
 function M.pick(player,state,index)
@@ -343,7 +339,7 @@ function M.positions(player,state)
     panel.add{type='button',caption=preset.name,raise_hover_events=true,tags={action='placement_position_pick',index=i,preview_template=draft.template.id,preview_position=i}}.style.width=300
   end
   panel.add{type='button',caption='Custom',tags={action='placement_position_pick',index=#draft.template.position_presets+1}}.style.width=300
-  panel.auto_center=true
+  panel.auto_center=true;components.beside(player,panel,360)
 end
 function M.position_pick(player,state,index)
   player.gui.screen[M.name].position_picker.selected_index=index

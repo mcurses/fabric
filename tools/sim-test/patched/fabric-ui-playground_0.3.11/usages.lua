@@ -65,7 +65,7 @@ function M.show(player,state)
     button.style.width=386;button.style.horizontal_align='left'
   end
   if #state.usages==0 then list.add{type='label',caption='No usages yet'} end
-  panel.auto_center=true
+  panel.auto_center=true;C.beside(player,panel,440)
 end
 function M.focus(player,state,index)
   local entry=(state.usages or {})[index];if not entry then return end

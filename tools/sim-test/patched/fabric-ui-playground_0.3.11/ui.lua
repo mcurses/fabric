@@ -437,6 +437,12 @@ function M.build(player, state)
       local space=line.add{type='empty-widget',raise_hover_events=true,tags={preview_anchor=i}};space.style.horizontally_stretchable=true
       local change=line.add{type='button',name='anchor_button',caption=anchor and 'Change anchor' or 'Select anchor',raise_hover_events=true,tags={action='slot_anchor_pick',slot=i,preview_anchor=i}}
       change.style.width=i>0 and (preview and 224 or 130) or 170;change.style.height=28
+      local picking=state.anchor_pick
+      if picking and picking.template_id==t.id and picking.slot==i then
+        change.caption='Click an object…';change.tags={action='anchor_cancel',preview_anchor=i}
+        change.tooltip='Click an object of this template on the map to make it the anchor. Click here to cancel.'
+        change.style.font_color={1,0.63,0.1};change.style.hovered_font_color={1,0.63,0.1}
+      end
       if i>0 and not preview then
         local button=line.add{type='button',name='preview_button',caption='Preview',enabled=anchor~=nil,raise_hover_events=true,tags={action='slot_preview_open',slot=i,preview_anchor=i}}
         button.style.width=90;button.style.height=28
@@ -449,7 +455,7 @@ function M.build(player, state)
         contents.style.width=380;contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
         local icon=contents.add{type='sprite',name='preview_icon',sprite=preview.icon or 'item/blueprint',raise_hover_events=true,tags={preview_anchor=i}};icon.style.size=28
         local name=contents.add{type='label',name='slot_label',caption=preview.name,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
-        name.style.width=296;name.style.single_line=true
+        name.style.width=264;name.style.single_line=true
         contents.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',tags={action='library_select',id=preview.id},tooltip='Edit this template'}.style.size=28
         components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
       end

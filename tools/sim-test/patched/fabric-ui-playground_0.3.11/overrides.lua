@@ -79,6 +79,7 @@ function M.show(player,state,id)
     local root=player.gui.screen.fabric_ui_playground;local scale=player.display_scale
     local origin=root and root.location or {x=0,y=50};local edge=player.display_resolution.width-452*scale
     panel.location={x=math.max(0,math.min((origin.x+420*scale+edge)/2,player.display_resolution.width-420*scale)),y=math.max(0,origin.y)}
+    components.beside(player,panel,420)
   end
   panel.clear()
   components.titlebar(panel,{title=editing and 'Template Changes' or 'Patches',close_tags={action=editing and 'edit_exit' or 'overrides_close',id=id}})

@@ -57,6 +57,7 @@ function M.show(player, state, cell, reference)
   local scale=player.display_scale
   panel.location={x=math.max(12*scale,player.display_resolution.width-368*scale),
                   y=math.floor(player.display_resolution.height*.53)}
+  components.beside(player,panel,360)
 end
 
 function M.read(button)

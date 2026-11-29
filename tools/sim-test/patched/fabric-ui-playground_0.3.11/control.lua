@@ -307,11 +307,11 @@ handle_click=function(e)
       placement.close(p,s);world.clear(s);ui.close(p);s.override_selected=nil;s.reviewing_parent=nil;s.pending_slots=nil;s.pending_order=nil
       cleanup.run(p);sync(p,s)
     elseif a=='reload' then if p.admin then game.reload_mods() end
-    elseif a=='world' or a=='collection' then placement.close(p,s);s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;W.switch(p,s,a);ui.close(p)
+    elseif a=='world' or a=='collection' then if a=='collection' and not R.store().attached then sandbox(p) end;placement.close(p,s);s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;W.switch(p,s,a);ui.close(p)
     elseif a=='edit_current' then open_editor(p,s)
     elseif a=='fabric_controls_close' then navigation.close(p,s)
-    elseif a=='anchor_cancel' then Slots.cancel(p,s)
-    elseif a=='slot_anchor_pick' then Slots.pick(p,s,t.slot)
+    elseif a=='anchor_cancel' then Slots.cancel(p,s);if p.gui.screen[ui.root] then ui.build(p,s) end
+    elseif a=='slot_anchor_pick' then Slots.pick(p,s,t.slot);if p.gui.screen[ui.root] then ui.build(p,s) end
     elseif a=='slot_patches' then s.reviewing_parent=nil;s.review_slot=t.slot;review.show(p,s,t.id)
     elseif a=='slot_preview_open' then Slots.author_picker(p,s,t.slot)
     elseif a=='slot_preview_pick' then
@@ -348,7 +348,11 @@ handle_click=function(e)
       end
     elseif a=='library' then library.show(p,s)
     elseif a=='library_close' then library.close(p)
-    elseif a=='library_select' then placement.close(p,s);s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;library.close(p);W.focus_template(p,s,t.id);ui.build(p,s)
+    elseif a=='library_select' then
+      -- Templates are edited in the map editor (what is placed is built at once, previews are drawn). Opening one
+      -- straight from the World, by a slot's Edit button or a tab, must switch there like the Edit button does.
+      if not R.store().attached then sandbox(p) end
+      placement.close(p,s);s.pending_slots=nil;s.pending_order=nil;s.pending_neighbors=nil;library.close(p);W.focus_template(p,s,t.id);ui.build(p,s)
     elseif a=='template_new' then metadata.show(p,s,true)
     elseif a=='metadata_open' then metadata.show(p,s)
     elseif a=='metadata_close' then metadata.close(p)
@@ -413,7 +417,7 @@ handle_click=function(e)
       for _,ref in ipairs(s.items) do if ref.id==t.id then panel.add{type='label',caption='Remove '..ref.name..' from this instance?'} end end
       local buttons=panel.add{type='flow'}
       buttons.add{type='button',caption='Cancel',tags={action='remove_cancel'}}
-      buttons.add{type='button',caption='Remove',tags={action='remove_confirm',id=t.id}};panel.auto_center=true
+      buttons.add{type='button',caption='Remove',tags={action='remove_confirm',id=t.id}};panel.auto_center=true;components.beside(p,panel,360)
     elseif a=='remove_cancel' then local panel=p.gui.screen.fabric_remove_confirm;if panel then panel.destroy() end
     elseif a=='remove_confirm' then
       if storage.fabric_job then storage.fabric_job.close_panels.fabric_remove_confirm=true end
@@ -588,7 +592,7 @@ local function world_changed(e)
   local player=e.player_index and game.get_player(e.player_index)
   local state=player and storage.players and storage.players[player.index]
   if state and state.anchor_pick and e.gui_type==defines.gui_type.none then
-    Slots.cancel(player,state)
+    Slots.cancel(player,state);if player.gui.screen[ui.root] then ui.build(player,state) end
   end
   local entity=e.entity or e.destination
   local surface=entity and entity.valid and entity.surface
