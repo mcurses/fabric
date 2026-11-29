@@ -240,6 +240,8 @@ class Sim:
         for line in fresh.splitlines():
             if "[SIMSAY] " in line:
                 said.append(line.split("[SIMSAY] ", 1)[1])
+            elif "[Fabric click] " in line:
+                continue  # Fabric's own record of the click, not an answer to it
             elif f"__{FABRIC}__" in line and "Script @" in line:
                 errors.append(re.sub(r"^\s*[\d.]+ Script @", "", line))
             elif re.search(r"\bError\b", line) and "stdin" not in line:
