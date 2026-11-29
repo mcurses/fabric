@@ -90,6 +90,10 @@ function M.show(player,state,id)
       subject.add{type='button',caption='Placement',tags={action='placement_edit',id=id}}
     end
   end
+  if robots and #state.review_changes>0 then
+    local why=panel.add{type='label',caption='[color=1,0.75,0.25]Stitch and Discard are off while robots build. Tick "Instant build" in the Fabric panel to use them.[/color]'}
+    why.style.single_line=false;why.style.maximal_width=380
+  end
   local list=panel.add{type='scroll-pane',name='change_list',horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
   list.style.width=388;list.style.maximal_height=300
   if #state.review_changes==0 then list.add{type='label',caption='No changes'} end
@@ -148,7 +152,9 @@ function M.edit(player,state,id,change,action)
   world.clear(state)
   if editing then
     if action=='change_reset' then
-      if selected[1].reference then source.children=S.copy(source.committed_refs)
+      if selected[1].reference then
+        -- Taking the reference change back also takes its built objects out of the editor.
+        local own=R.capture(source);source.children=S.copy(source.committed_refs);R.render_editor(player,source,own)
       else R.render_editor(player,source,D.apply(R.capture(source),selected,true)) end
       R.check_dirty(source)
     end
