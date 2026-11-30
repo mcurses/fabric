@@ -103,9 +103,12 @@ function M.show(player,state,id)
     row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
     local kind=row.add{type='label',caption=c.left_out and 'No room' or c.kind,style='bold_label'}
     kind.style.width=78
+    -- A "No room" row: where it is, what is in the way now, and one button that builds the object once the spot is free.
+    local no_room=c.left_out and not editing and state.camera_area
+    local in_way=no_room and R.no_room_cause(state.camera_area,c)
     if c.left_out then
       kind.tooltip='The template has this object, but here it was left out: '..c.left_out
-        ..'. Nothing was removed for it. Clear the spot and discard this change to build it.'
+        ..'. Nothing was removed for it. Clear the spot, then press "Build it now".'
     end
     local function icon(e)
       if e then row.add{type='sprite',sprite=(c.tile and 'tile/' or 'entity/')..e.name}.style.size=26 end
@@ -116,8 +119,17 @@ function M.show(player,state,id)
     local e=c.after or c.before
     if e then row.add{type='label',caption='('..e.position.x..', '..e.position.y..')'}.style.font_color={.7,.7,.7} end
     local gap=row.add{type='empty-widget'};gap.style.horizontally_stretchable=true
-    if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not robots and not next(source.slot_assignments or {}),tooltip=robots and M.robot_mode_reason or 'Stitch this change into the source template'} end
-    row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},enabled=not robots,tooltip=robots and M.robot_mode_reason or 'Discard this change'}
+    if no_room then
+      row.add{type='sprite-button',sprite='utility/gps_map_icon',style='tool_button',tags={action='change_goto',id=id,change=i},
+        tooltip='Go there: show the spot where this object has no room'}
+      local build=row.add{type='button',caption='Build it now',tags={action='change_reset',id=id,change=i},enabled=not robots and not in_way,
+        tooltip=robots and M.robot_mode_reason or (in_way and ('Not yet: '..in_way..' is in the way. Remove it there, then this button builds the object.')
+          or 'The spot is free. Build the object the template has here.')}
+      build.style.minimal_width=0;build.style.width=104;build.style.height=28;build.style.left_padding=4;build.style.right_padding=4
+    else
+      if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not robots and not next(source.slot_assignments or {}),tooltip=robots and M.robot_mode_reason or 'Stitch this change into the source template'} end
+      row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},enabled=not robots,tooltip=robots and M.robot_mode_reason or 'Discard this change'}
+    end
     local function hover(el) el.raise_hover_events=true;for _,child in ipairs(el.children) do hover(child) end end;hover(row)
   end
   local actions=components.action_stack(panel,id,{{caption='Stitch into Template',icon='stitch',action=editing and 'edit_commit' or 'patch_commit'},
@@ -149,6 +161,14 @@ end
 function M.blocked_in_robot_mode(state,id)
   local source,editing=source_for(state,id)
   return source~=nil and not editing and state.workspace=='world' and R.store().build_mode=='robots'
+end
+-- The "Go there" button of a "No room" row.
+function M.go_to(player,state,id,change)
+  local c=(state.review_changes or {})[change];local cell=state.camera_area
+  local e=c and (c.after or c.before)
+  if not e or not cell then return end
+  world.focus_position(player,R.store().world_surface,{x=cell.center.x+e.position.x,y=cell.center.y+e.position.y})
+  M.preview(player,state,id,change,false)
 end
 function M.edit(player,state,id,change,action)
   local source,editing=source_for(state,id);if not source then return end

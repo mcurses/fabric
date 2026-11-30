@@ -108,7 +108,7 @@ function M.tick(dispatch,complete,rejected)
           player.print('[Fabric] The work is done, but '..n..(n==1 and ' object has' or ' objects have')..' no room and '..(n==1 and 'was' or 'were')
             ..' left out. Nothing was removed for '..(n==1 and 'it' or 'them')..': '
             ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
-            ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and discard that change to build the object. ' or '')
+            ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and press "Build it now" on that row. ' or '')
             ..(n>inside and 'What lies outside an instance is tried again with the next Stitch.' or ''))
         end
         if job.element and job.element.valid then job.element.enabled=true;if job.caption then job.element.caption=job.caption end end

@@ -413,6 +413,7 @@ handle_click=function(e)
       review.edit(p,s,t.id,nil,a);sync(p,s);ui.refresh_summary(p,s);ui.refresh_rows(p,s)
     elseif a=='change_reset' or a=='patch_accept' or a=='patch_commit' or a=='patch_discard' then
       review.edit(p,s,t.id,t.change,a);sync(p,s);ui.refresh_summary(p,s);ui.refresh_rows(p,s)
+    elseif a=='change_goto' then review.go_to(p,s,t.id,t.change)
     elseif a=='overrides_close' then review.close(p,s)
     elseif a=='patch_template' then
       for _,ref in ipairs(s.items) do if ref.id==t.id and ref.template_id then

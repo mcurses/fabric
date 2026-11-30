@@ -883,6 +883,11 @@ local function world_change_blocker(cell,changes,commit)
     end
   end
 end
+-- What stands in the way of a left-out object right now, or nil when its spot is free.
+function M.no_room_cause(cell,c)
+  if not c.left_out or not c.before then return nil end
+  return Builder.in_the_way(M.store().world_surface,game.forces['player'],c.before,cell.center,{})
+end
 function M.patch_action(player,cell,ref,changes,commit)
   local what,why=world_change_blocker(cell,changes,commit)
   if what then
