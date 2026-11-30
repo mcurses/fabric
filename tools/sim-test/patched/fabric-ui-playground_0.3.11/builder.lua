@@ -1006,6 +1006,7 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
 
   local left_out = M.left_out(cell.id)
   local expected, expected_count, planned, missing = {}, 0, {}, {}
+  local wanted = {}
   for _,part in ipairs(plan.parts) do
     for _,entity in ipairs(part.snapshot.entities) do
       local id = key(entity, part.center)
@@ -1013,6 +1014,7 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
       planned[id] = true
       expected_count = expected_count + 1
       if left_out[id] then missing[#missing + 1] = id else expected[id] = true end
+      wanted[id] = entity
     end
   end
   assert(expected_count == plan.count, 'Fabric placement plan has an inconsistent entity count')
@@ -1047,8 +1049,12 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
     elseif has_receipt then
       assert(not index and after, 'Fabric could not confirm ownership of ' .. id)
       last_id = last_id + 1
-      local copy = S.copy(entity)
+      -- What this place should hold is what the template says, not what stood there in the moment after the
+      -- paste: the game writes a wired tank's circuit setting once its wire is connected, and other mods write
+      -- their tags a tick later. Recording the bare capture listed those as changes nobody made.
+      local copy = S.copy(wanted[id] or entity)
       copy.entity_number = last_id
+      copy.position = S.copy(entity.position)
       additions[#additions + 1] = {entity = copy, observed = after}
       owned[id], indexes[id] = real, last_id
     end
