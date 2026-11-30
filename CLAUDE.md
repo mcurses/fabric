@@ -117,10 +117,15 @@ lists them).
 - A change stitched into a template may not fit in another place that uses the template (the Grid's roboport
   stands there). The work then goes on by itself: the object is left out in that place, nothing is removed for
   it, and the place shows it as a conflict: "No room" under the instance's changes, a message with a map link
-  that names what is in the way. Discarding that change builds the object once the spot is free, and is refused
+  that names what is in the way. "Build it now" on that row builds the object once the spot is free, and is refused
   with the reason while it is not. What lies outside every instance square has no change list and is tried again
   with the next Stitch. (Max, 2026-11-30: *"do it"*, on the offer to carry on and show the conflict instead of
   stopping.)
+- A row that needs the player to act somewhere else offers the way there on the row itself, and its button is
+  named by what it does. A "No room" row has "Go there" (the camera jumps to the spot) and "Build it now", greyed
+  out with what is in the way as long as the spot is taken; never a "Discard" that builds, and never a chat
+  message as the only way to the spot. Nothing removes the obstacle for the player. *"is there a quick goto to
+  resolve the issue? like a bbutton on the dialog?"* (Max, 2026-11-30)
 
 **Slots**
 
@@ -181,7 +186,9 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - A paste replaces a standing container by another kind of container (iron chest by wooden chest) without asking:
   fast replace. "Is something in the way" must be tested before the paste, not read from its result.
 - `create_entity` by script ignores collisions; a test can build states no player can reach (a chest under a roboport).
-- Circuit settings and tags that the game or another mod adds to a built object later (a wired storage tank, a
-  cybersyn2 combinator) show up as "Changed" on the instance after the next Stitch. Known, not fixed.
+- The game and other mods write onto an object after it is pasted (the circuit settings of a wired storage tank,
+  a cybersyn2 combinator's tags). A newly built object is therefore recorded as the template has it, not as it
+  stood right after the paste; recorded the other way, 8 to 12 untouched objects were listed as "Changed" after
+  the next Stitch. (Max, 2026-11-30: *"yes fix it"*) Saves that already hold such a record are not repaired.
 - A context reference may contain the template being edited (Bay spine shown inside Universal request contains
   Universal request): its ghosts then lie on the template's identical own objects, which is not a conflict.
