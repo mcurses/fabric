@@ -6,6 +6,11 @@ data:extend({
     icon_size=56,stack_size=1,flags={"only-in-cursor","not-stackable"},
     select={border_color={0.2,0.9,1},cursor_box_type="entity",mode={"any-tile"}},
     alt_select={border_color={0.2,0.9,1},cursor_box_type="entity",mode={"any-tile"}}},
+  -- Selects hand-built objects of an instance to stitch them into a template.
+  {type="selection-tool",name="fabric-ui-select",icon="__fabric-ui-playground__/graphics/fabric-56.png",
+    icon_size=56,stack_size=1,flags={"only-in-cursor","not-stackable"},hidden=true,
+    select={border_color={1,0.75,0.2},cursor_box_type="entity",mode={"any-entity"}},
+    alt_select={border_color={1,0.75,0.2},cursor_box_type="entity",mode={"any-entity"}}},
   {type="sprite",name="fabric-ui-stitch",filename="__fabric-ui-playground__/graphics/stitch-64.png",
     width=64,height=64,scale=0.5,flags={"gui-icon"}},
   {

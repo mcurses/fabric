@@ -763,10 +763,15 @@ function M.scan_patches(cells)
         for _,c in ipairs(ref.patches or {}) do old[D.key(c.after or c.before)]=ref.id end
         ref.patches={}
       end
+      -- What the player built here himself and no template has is the instance's own content, not a patch of
+      -- whichever template lies nearest. It is kept apart (cell.hand) and belongs to no template and no slot.
+      cell.hand={}
       for _,c in ipairs(changes) do
         local e=c.before or c.after
-        local owner=(c.left_out and wanted_by[Builder.spec_key(e,cell.center)]) or (cell.owners and cell.owners[e.name..'@'..D.key(e)]) or old[D.key(e)]
-        if not owner then
+        local owner=(c.left_out and wanted_by[Builder.spec_key(e,cell.center)]) or (cell.owners and cell.owners[e.name..'@'..D.key(e)])
+        if not owner and c.kind=='Added' then cell.hand[#cell.hand+1]=c;owner=false
+        elseif not owner then owner=old[D.key(e)] end
+        if owner==nil then
           local distance=math.huge
           for _,ref in ipairs(cell.items) do if not ref.neighbor then
             local b=footprints[ref.id]
@@ -776,7 +781,7 @@ function M.scan_patches(cells)
             if candidate<=distance then distance=candidate;owner=ref.id end
           end end
         end
-        for _,ref in ipairs(cell.items) do if ref.id==owner then ref.patches[#ref.patches+1]=c;break end end
+        if owner then for _,ref in ipairs(cell.items) do if ref.id==owner then ref.patches[#ref.patches+1]=c;break end end end
       end
       for _,ref in ipairs(cell.items) do if not ref.neighbor then classify_slots(cell,ref) end end
     end
@@ -888,8 +893,41 @@ function M.no_room_cause(cell,c)
   if not c.left_out or not c.before then return nil end
   return Builder.in_the_way(M.store().world_surface,game.forces['player'],c.before,cell.center,{})
 end
-function M.patch_action(player,cell,ref,changes,commit)
-  local what,why=world_change_blocker(cell,changes,commit)
+-- Where a selection of hand-built objects can be stitched: every template of the instance and what fills its slots.
+function M.hand_targets(cell)
+  local out={}
+  for _,ref in ipairs(cell.items or {}) do if not ref.neighbor then
+    out[#out+1]={ref=ref,name=M.ref_name(ref)}
+    for index in pairs(ref.slot_assignments or {}) do
+      local proxy=M.slot_reference(ref,index)
+      if proxy then out[#out+1]={ref=proxy,name=proxy.name..' ('..M.ref_name(ref)..')',slot=index,host=ref.id} end
+    end
+  end end
+  table.sort(out,function(a,b) if (a.host or a.ref.id)~=(b.host or b.ref.id) then return (a.host or a.ref.id)<(b.host or b.ref.id) end;return (a.slot or 0)<(b.slot or 0) end)
+  return out
+end
+-- Stitches hand-built objects into one template: the player chose both the objects and the template.
+function M.stitch_hand(player,cell,target,changes)
+  local own=S.copy(target.ref);own.slot_assignments=nil
+  -- The objects stay standing. The build that follows the Stitch must find them as this instance's own, or it
+  -- would leave the template's new objects out here as "the same object already stands there".
+  local job=storage.fabric_job
+  if job then
+    job.world_dirty=true  -- the list of what is still hand-built is read anew when the work is done
+    job.build_receipts=job.build_receipts or {}
+    local receipts=job.build_receipts[cell.id] or {};job.build_receipts[cell.id]=receipts
+    for _,c in ipairs(changes) do
+      local standing=not c.tile and S.find(M.store().world_surface,c.after,cell.center)
+      if standing then receipts[Builder.world_key(standing)]=standing end
+    end
+  end
+  M.patch_action(player,cell,own,changes,true,true)
+end
+-- adopt: the changes are objects the player built by hand and now makes part of the template. They stay standing
+-- as they are (with what they hold); the template's rebuild finds them in place.
+function M.patch_action(player,cell,ref,changes,commit,adopt)
+  local what,why
+  if not adopt then what,why=world_change_blocker(cell,changes,commit) end
   if what then
     player.print({'','[Fabric] ',commit and 'Stitch' or 'Discard',' refused: ',what,why,'. Nothing was changed.'})
     return
@@ -902,6 +940,13 @@ function M.patch_action(player,cell,ref,changes,commit)
       local owner_key=c.before.name..'@'..D.key(c.before)
       cell.owners[owner_key]=cell.owners[owner_key] or ref.id
     end
+  end
+  -- Stitching writes the template from its stored state plus these changes and renders its editor anew: edits
+  -- made in the Template Library and not stitched yet would be lost, so they come first.
+  local into=commit and ref.template_id and M.template(ref.template_id)
+  if into and M.check_dirty(into) then
+    player.print('[Fabric] Stitch refused: '..into.name..' has changes in the Template Library that are not stitched yet. Stitch or discard them there first. Nothing was changed.')
+    return
   end
   if commit then
     assert(not ref.neighbor,'Open the neighbor to edit its source templates.')
@@ -925,7 +970,7 @@ function M.patch_action(player,cell,ref,changes,commit)
     end
     local own=D.apply(t.snapshot,mapped)
     M.ensure_area(player,t);M.render_editor(player,t,own)
-    M.apply_world_changes(cell,changes,true);ref.patches={}
+    if not adopt then M.apply_world_changes(cell,changes,true);ref.patches={} end
     M.commit(player,t,own)
   else M.apply_world_changes(cell,changes,true);M.scan_patches() end
 end
@@ -1020,6 +1065,8 @@ function M.rebuild_world(player)
       end
     end
     for _,ref in ipairs(cell.items) do M.apply_world_changes(cell,ref.patches or {}) end
+      -- What was built by hand is put back like every other local change.
+      M.apply_world_changes(cell,cell.hand or {})
   end
 end
 local function read_legacy_generation(encoded)
@@ -1873,6 +1920,8 @@ function M.run_task(player,task,background)
     end
     if not additions then
       for _,ref in ipairs(cell.items) do M.apply_world_changes(cell,ref.patches or {}) end
+      -- What was built by hand is put back like every other local change.
+      M.apply_world_changes(cell,cell.hand or {})
     end
   end
 end

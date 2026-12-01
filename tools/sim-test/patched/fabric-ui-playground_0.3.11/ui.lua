@@ -4,6 +4,7 @@ local world_areas=require("__fabric-ui-playground__/world_areas")
 local navigation=require("__fabric-ui-playground__/navigation")
 local components=require("__fabric-ui-playground__/components")
 local overrides=require("__fabric-ui-playground__/overrides")
+local hand=require('__fabric-ui-playground__/hand')
 local highlight_styles=require("__fabric-ui-playground__/world").styles
 local M = {root="fabric_ui_playground", revision="35"}
 local ROW_HEIGHT, ROW_STEP, LIST_TOP = 36, 40, 52
@@ -48,6 +49,20 @@ local icons = {
   ["Steel Dropoff"]="item/steel-plate",
 }
 
+-- The closed "Placed by hand" line under the templates of an instance.
+local HAND_ROOM=40
+local function hand_room(state) return state.workspace=='world' and state.camera_area and HAND_ROOM or 0 end
+local function refresh_hand(player,state)
+  local footer=player.gui.screen[M.root.."_footer"]
+  local button=footer and footer.hand_row
+  if not button then return end
+  local count=hand.count(state)
+  button.visible=hand_room(state)>0
+  button.caption='Placed by hand  ·  '..(count==0 and 'nothing' or (count..(count==1 and ' object' or ' objects')))
+  button.toggled=hand.is_open(player)
+  button.tooltip='What you built in this instance yourself. It belongs to the instance and to no template.\n'
+    ..(hand.is_open(player) and 'Click to close the list.' or 'Click to see it by kind, or to stitch some of it into a template.')
+end
 local function row_name(id) return M.root.."_row_"..id end
 
 function M.close(player)
@@ -58,7 +73,7 @@ function M.close(player)
     if old then old.destroy() end
   end
   for _, element in pairs(player.gui.screen.children) do
-    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
+    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == hand.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
   end
 end
 
@@ -80,6 +95,8 @@ function M.raise_rows(player,state)
   if panel then panel.bring_to_front() end
   local detail=player.gui.screen[overrides.panel_name]
   if detail then detail.bring_to_front() end
+  local by_hand=player.gui.screen[hand.panel_name]
+  if by_hand then by_hand.bring_to_front() end
   for _,name in ipairs({'fabric_ui_metadata','fabric_ui_category','fabric_ui_add_template','fabric_template_picker','fabric_position_picker','fabric_remove_confirm','fabric_edit_placement','fabric_usages','fabric_slot_picker','fabric_anchor_prompt'}) do
     local modal=player.gui.screen[name];if modal then modal.bring_to_front() end
   end
@@ -106,8 +123,8 @@ function M.layout(player, state, moving_id, raise_rows)
   if footer then
     footer.apply_order.visible=state.pending_order~=nil or state.pending_neighbors~=nil
     footer.apply_order.caption=state.pending_neighbors~=nil and "Apply changes" or "Apply order"
-    footer.style.height=(state.pending_order or state.pending_neighbors~=nil) and 76 or 36
-    root.style.height=(list_top(state)+52)+total_height(visible_items(state))+((state.pending_order or state.pending_neighbors~=nil) and 40 or 0)
+    footer.style.height=((state.pending_order or state.pending_neighbors~=nil) and 76 or 36)+hand_room(state)
+    root.style.height=(list_top(state)+52)+total_height(visible_items(state))+((state.pending_order or state.pending_neighbors~=nil) and 40 or 0)+hand_room(state)
     footer.location={x=math.floor(origin.x+12*scale),
       y=math.floor(origin.y+(list_top(state)+4+total_height(visible_items(state)))*scale)}
   end
@@ -380,8 +397,9 @@ function M.refresh_rows(player,state)
     if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end
   end
   if state.override_selected and not wanted[state.override_selected] and not state.reviewing_parent then overrides.close(player,state) end
-  root.style.height=(list_top(state)+52)+total_height(visible_items(state))
-  root.list_space.style.height=total_height(visible_items(state))+8
+  root.style.height=(list_top(state)+52)+total_height(visible_items(state))+hand_room(state)
+  root.list_space.style.height=total_height(visible_items(state))+8+hand_room(state)
+  refresh_hand(player,state)
   M.refresh_summary(player,state)
   M.apply_tuning(player,state)
   M.layout(player,state,nil,true)
@@ -509,6 +527,10 @@ function M.build(player, state)
   add.enabled=state.workspace~="collection" or state.parent_template~=nil
   add.style.width=ROW_WIDTH
   add.style.height=36
+  local by_hand=footer.add{type='button',name='hand_row',tags={action='hand_open'},style='train_schedule_add_interrupt_station_button'}
+  by_hand.style.width=ROW_WIDTH;by_hand.style.height=36;by_hand.style.top_margin=4;by_hand.style.horizontal_align='left'
+  footer.style.height=36+hand_room(state)
+  refresh_hand(player,state)
   if state.location then root.location=state.location else
     root.location={x=math.max(0,(player.display_resolution.width-WINDOW_WIDTH*player.display_scale)/2),
       y=math.max(0,(player.display_resolution.height-window_height*player.display_scale)/2)}
@@ -519,7 +541,8 @@ function M.build(player, state)
     root.location={x=math.min(480*scale,math.max(0,player.display_resolution.width-WINDOW_WIDTH*scale)),y=root.location.y}
   end
   M.refresh_rows(player,state)
-  if state.override_selected then overrides.show(player,state,state.override_selected) end
+  if state.override_selected then overrides.show(player,state,state.override_selected)
+  elseif state.hand_open then hand.show(player,state) end
 end
 
 M.visible_items=visible_items

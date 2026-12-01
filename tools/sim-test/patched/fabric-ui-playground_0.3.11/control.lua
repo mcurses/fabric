@@ -11,6 +11,7 @@ local W=require('workspaces')
 local ui=require('ui')
 local world=require('world')
 local review=require('overrides')
+local hand=require('__fabric-ui-playground__/hand')
 local metadata=require('metadata')
 local placement=require('placement')
 local placement_editor=require('__fabric-ui-playground__/placement_editor')
@@ -74,6 +75,7 @@ local function close_children(p,s)
   if s.placement then placement.close(p,s) end
   placement_editor.close(p,s);usages.close(p)
   if p.gui.screen[review.panel_name] then review.close(p,s) end
+  hand.close(p,s)
   for _,name in ipairs{placement.name,'fabric_template_picker','fabric_position_picker',metadata.name,metadata.category_name,'fabric_remove_confirm'} do
     local panel=p.gui.screen[name];if panel and panel.valid then panel.destroy() end
   end
@@ -209,7 +211,7 @@ events.on_event(defines.events.on_tick,function(e)
         safe(p,function() ui.layout(p,s,nil,true) end)
       end
       if e.tick%6==0 and s.workspace=='world' and not s.drag and not s.pending_order and not s.placement and s.world_dirty then
-        safe(p,function() R.scan_patches();s.world_dirty=false;if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end end)
+        safe(p,function() R.scan_patches();s.world_dirty=false;if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end;hand.refresh(p,s) end)
       end
     end
   end
@@ -290,7 +292,7 @@ handle_click=function(e)
     if t.action=='slot_eligible' and not e.data then return end
     if t.action=='slot_assign' and not e.data then e.data={value=t.value} end
     local expensive={cleanup_templates=true,edit_commit=true,edit_discard=true,change_reset=true,patch_accept=true,patch_commit=true,patch_discard=true,
-      placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
+      hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
     if not job and (t.action=='slot_add' or t.action=='slot_eligible') then local count=#(s.parent_template.slot_definitions or {})+(t.action=='slot_add' and 1 or 0);local eligible=t.action=='slot_eligible' and e.data.value or false;local ok,reason=Slots.can_configure(s.parent_template,count,eligible);if not ok then p.print(reason);refresh(p,s);return end end
     if t.action=='metadata_save' and not job then local ok,reason=metadata.validate(p);if not ok then p.print(reason);return end end
     if not job and (t.action=='change_reset' or t.action=='patch_accept' or t.action=='patch_commit' or t.action=='patch_discard')
@@ -414,6 +416,14 @@ handle_click=function(e)
     elseif a=='change_reset' or a=='patch_accept' or a=='patch_commit' or a=='patch_discard' then
       review.edit(p,s,t.id,t.change,a);sync(p,s);ui.refresh_summary(p,s);ui.refresh_rows(p,s)
     elseif a=='change_goto' then review.go_to(p,s,t.id,t.change)
+    elseif a=='hand_open' then
+      -- One panel beside the Edit window at a time: the hand-built list and a template's patches take turns.
+      if hand.is_open(p) then hand.close(p,s) else if p.gui.screen[review.panel_name] then review.close(p,s) end;hand.show(p,s) end
+      ui.refresh_rows(p,s)
+    elseif a=='hand_close' then hand.close(p,s);ui.refresh_rows(p,s)
+    elseif a=='hand_pick' then hand.pick(p,s)
+    elseif a=='hand_clear' then hand.clear_selection(p,s)
+    elseif a=='hand_stitch' then hand.stitch(p,s);sync(p,s);ui.refresh_summary(p,s);ui.refresh_rows(p,s)
     elseif a=='overrides_close' then review.close(p,s)
     elseif a=='patch_template' then
       for _,ref in ipairs(s.items) do if ref.id==t.id and ref.template_id then
@@ -489,6 +499,7 @@ events.on_event(defines.events.on_gui_hover,function(e)
     if el.tags.fabric_ui_row and s.placement then return end
     if el.tags.fabric_ui_row then safe(p,function() world.highlight(p,s,el.tags.id);s.hover_element=e.element.index end);return
     elseif el.tags.override_change then safe(p,function() review.preview(p,s,el.tags.id,el.tags.change,false);s.hover_element=e.element.index end);return
+    elseif el.tags.hand_kind then safe(p,function() hand.hover(p,s,el.tags.hand_kind);s.hover_element=e.element.index end);return
     elseif el.name==ui.root then ui.raise_rows(p,s);return end
     el=el.parent
   end
@@ -501,6 +512,7 @@ events.on_event(defines.events.on_gui_leave,function(e)
       local p=game.get_player(e.player_index)
       safe(p,function()
       world.clear(s)
+      hand.leave(p,s)
       if s.author_hover and s.parent_template then s.author_hover=nil;R.underlay(p,s.parent_template) end
       if s.pending_slots and next(s.pending_slots) then
         if s.placement and not s.placement.template then placement.restore_preview(p,s) end
@@ -523,6 +535,7 @@ events.on_event(defines.events.on_gui_selection_state_changed,function(e)
     elseif a=='placement_transform_preview' and not storage.fabric_job then placement.restore_preview(p,s)
     elseif a=='placement_edit_preview' and not storage.fabric_job then placement_editor.preview(p,s)
     elseif a=='metadata_layout' then metadata.layout(p)
+    elseif a=='hand_target' then hand.choose(p,s,e.element.selected_index)
     elseif a=='tuning_target' then ui.select_tuning(p,s,e.element.selected_index)
     elseif a=='highlight_style' then world.set_style(p,s,e.element.selected_index) end
   end)
@@ -609,6 +622,8 @@ events.on_event(defines.events.on_pre_build,function(e)
 end)
 events.on_event(defines.events.on_player_selected_area,function(e)
   placement.select(storage.players and storage.players[e.player_index],e)
+  local p=game.get_player(e.player_index);local s=storage.players and storage.players[e.player_index]
+  if p and s then safe(p,function() hand.select(p,s,e) end) end
 end)
 local function mark_workspace_dirty(surface)
   local db=R.store()
@@ -664,6 +679,7 @@ events.on_event(defines.events.on_player_cursor_stack_changed,function(e)
   if draft and draft.free and not draft.build and (not p.cursor_stack.valid_for_read or p.cursor_stack.name~=(draft.cursor or placement.tool)) then
     placement.close(p,s)
   end
+  if s then safe(p,function() hand.cursor_changed(p,s) end) end
 end)
 events.on_event(defines.events.on_chunk_generated,function(e) R.on_chunk(e.surface,e.area) end)
 local function attach_workspace(player, size)

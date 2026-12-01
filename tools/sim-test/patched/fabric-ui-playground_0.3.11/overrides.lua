@@ -4,6 +4,8 @@ local R=require("__fabric-ui-playground__/runtime")
 local world=require("__fabric-ui-playground__/world")
 local M={panel_name="fabric_ui_overrides"}
 M.robot_mode_reason='Robot mode does not rewrite the map directly. Switch on Instant build, or change the template and publish it.'
+local Hand=require('__fabric-ui-playground__/hand')
+Hand.robot_mode_reason=M.robot_mode_reason
 M.tuning_fields={
   {key="row_offset",label="Whole row ↑ / ↓",default=-10,min=-12,max=12},
   {key="icon_offset",label="Icons ↑ / ↓",default=6,min=-12,max=12},
@@ -68,6 +70,8 @@ local function source_for(state,id)
   end end
 end
 function M.show(player,state,id)
+  -- One panel beside the Edit window at a time.
+  Hand.close(player,state)
   local source,editing=source_for(state,id);if not source then return end
   if editing then M.changes(source,true) elseif state.workspace=='world' then R.scan_patches({state.camera_area});source=source_for(state,id);if not source then return end end
   local robots=not editing and state.workspace=='world' and R.store().build_mode=='robots'
