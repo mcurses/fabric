@@ -316,7 +316,7 @@ def summary(state):
         lines.append(f'{cell.get("name")}: {cell.get("patches")} patches')
         for ref in cell["refs"]:
             slots = ", ".join(f'slot {s["slot"]}: {names.get(s["template"], s["template"])}' for s in sorted(ref["slots"], key=lambda s: s["slot"]))
-            lines.append(f'  {names.get(ref["template"], ref["template"])}: {ref["patches"]} patches' + (f' ({slots})' if slots else ""))
+            lines.append(f'  {names.get(ref.get("template"), ref.get("template", "no template"))}: {ref["patches"]} patches' + (f' ({slots})' if slots else ""))
     for surface in state.get("surfaces", []):
         lines.append(f'surface {surface["name"]}: {surface["entities"]} entities, {surface["ghosts"]} ghosts, {surface["marked"]} marked for removal')
     dirty = [t["name"] for t in state.get("templates", []) if t.get("dirty")]
