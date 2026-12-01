@@ -153,6 +153,19 @@ events.on_event(defines.events.on_tick,function(e)
     storage.fabric_hand_rescanned=true
     for _,s in pairs(storage.players) do s.world_dirty=true end
   end
+  if e.tick%60==0 then jobs.sweep_marks() end
+  if not storage.fabric_neighbor_repair and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
+    -- Once per save: an older version let a neighbour's outward parts replace an instance's own objects, and built
+    -- outward parts around trees. The world is rendered once more by the present rules (Instant build only; in
+    -- robots mode it happens with the next change of the world).
+    storage.fabric_neighbor_repair=true
+    local p
+    for _,candidate in pairs(game.players) do if participates(candidate) then p=candidate;break end end
+    if p and R.store().build_mode~='robots' and R.needs_world_repair() then
+      p.print('Fabric renders the World once more by its present rules: what a neighbouring instance extends into an instance no longer replaces anything there, and nature leaves the land the outward rails reach into.')
+      jobs.start_command(p,{action='rebuild_instance'})
+    end
+  end
   if e.tick%60==0 and storage.fabric_job and storage.fabric_job.error then
     local owner=game.get_player(storage.fabric_job.player)
     if owner then jobs.keep_on_screen(owner) end
@@ -440,6 +453,8 @@ handle_click=function(e)
         local source=s.review_slot and ref.slot_assignments and ref.slot_assignments[s.review_slot] or ref.template_id;review.close(p,s);W.focus_template(p,s,source);ui.build(p,s);break
       end end
     elseif a=='rebuild_instance' then R.rebuild_world(p);refresh(p,s)
+    elseif a=='neighbor_goto' then
+      review.neighbor_go_to(p,s,t.index)
     elseif a=='apply_order' then
       local order=s.pending_order;s.pending_order=nil;s.drag=nil
       if s.pending_neighbors~=nil and s.camera_area then s.camera_area.neighbors_expanded=s.pending_neighbors;s.pending_neighbors=nil;if not s.camera_area.neighbors_expanded then R.collapse_neighbors(s.camera_area) end end

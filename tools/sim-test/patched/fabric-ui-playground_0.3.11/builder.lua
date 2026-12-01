@@ -287,6 +287,18 @@ local function clear_wild(surface, force, entities, center)
     clear_wild_area(surface, force, {{at.x - w, at.y - h}, {at.x + w, at.y + h}})
   end
 end
+function M.clear_wild_region(surface, force, bounds, cells)
+  for _, actual in ipairs(surface.find_entities_filtered{area = bounds}) do
+    if actual.valid and actual.type ~= 'entity-ghost'
+      and ((actual.force.name == 'neutral' and nature[actual.type]) or force.is_enemy(actual.force)) then
+      local inside = false
+      for _, cell in ipairs(cells) do if S.inside(actual.position, cell.bounds) then inside = true; break end end
+      if not inside then
+        if actual.type == 'cliff' then actual.destroy{do_cliff_correction = true} else actual.destroy{raise_destroy = true} end
+      end
+    end
+  end
+end
 M.spec_key = key
 
 function M.place(surface, force, part, receipts, deferred_rails)

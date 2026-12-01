@@ -101,7 +101,26 @@ function M.show(player,state,id)
   end
   local list=panel.add{type='scroll-pane',name='change_list',horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
   list.style.width=388;list.style.maximal_height=300
-  if #state.review_changes==0 then list.add{type='label',caption='No changes'} end
+  -- A neighbour's parts that have no room in this instance are listed with the way to the spot. Nothing of this
+  -- instance is ever removed for them (Max, 2026-12-01); they are tried again whenever the instance is rendered.
+  local refused=(not editing and source.neighbor and state.camera_area)
+    and R.neighbor_left(state.camera_area,type(source.neighbor)=='number' and source.neighbor or nil) or {}
+  if #state.review_changes==0 and #refused==0 then list.add{type='label',caption='No changes'} end
+  for _,item in ipairs(refused) do
+    local entry=item.entry
+    local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame'}
+    row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
+    local kind=row.add{type='label',caption='No room',style='bold_label'}
+    kind.style.width=78
+    kind.tooltip='The neighbouring instance reaches into this one with this part, but '
+      ..(entry.cause and ('its spot is taken: '..entry.cause) or 'the game does not allow it beside what this instance has there')
+      ..'. Nothing of this instance was removed for it. It is built by itself once this instance\'s templates leave the spot free.'
+    row.add{type='sprite',sprite='entity/'..entry.name}.style.size=26
+    row.add{type='label',caption='('..entry.position.x..', '..entry.position.y..')'}.style.font_color={.7,.7,.7}
+    local gap=row.add{type='empty-widget'};gap.style.horizontally_stretchable=true
+    row.add{type='sprite-button',sprite='utility/gps_map_icon',style='tool_button',tags={action='neighbor_goto',index=item.index},
+      tooltip='Go there: show the spot where this part has no room'}
+  end
   for i,c in ipairs(state.review_changes) do
     local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame',tags={override_change=true,id=id,change=i}}
     row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
@@ -173,6 +192,10 @@ function M.go_to(player,state,id,change)
   if not e or not cell then return end
   world.focus_position(player,R.store().world_surface,{x=cell.center.x+e.position.x,y=cell.center.y+e.position.y})
   M.preview(player,state,id,change,false)
+end
+function M.neighbor_go_to(player,state,index)
+  local entry=state.camera_area and (state.camera_area.neighbor_left or {})[index]
+  if entry then world.focus_position(player,R.store().world_surface,entry.position) end
 end
 function M.edit(player,state,id,change,action)
   local source,editing=source_for(state,id);if not source then return end

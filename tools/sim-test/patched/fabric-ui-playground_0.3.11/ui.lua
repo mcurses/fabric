@@ -296,7 +296,7 @@ local function create_row(player,item)
     remove.style.height=28
     remove.visible=not item.neighbor and not item.origin
     if item.placement_draft then name.style.font_color={1,.75,.25};name.tooltip='Not added yet · drag to choose priority';remove.tags={action='placement_close'} end
-    if item.neighbor then name.style.font_color={0.55,0.8,1};name.tooltip="Neighbor contribution · reorder to control precedence inside this cell" end
+    if item.neighbor then name.style.font_color={0.55,0.8,1};name.tooltip="Neighbor contribution · built only where this instance has room, whatever the order" end
     local function enable_hover(element)
       element.raise_hover_events=true
       for _, child in pairs(element.children) do enable_hover(child) end
@@ -369,8 +369,11 @@ function M.refresh_rows(player,state)
     if not row then create_row(player,item);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
     update_slot_badges(row,item,host)
     local count=overrides.count(item)
+    -- Parts of a neighbour that have no room in this instance: the row shows the dot, its panel lists them.
+    local refused=item.neighbor and state.workspace=='world' and state.camera_area
+      and #runtime.neighbor_left(state.camera_area,type(item.neighbor)=='number' and item.neighbor or nil) or 0
     local label=player.gui.screen[row_name(item.id)].contents.item_name
-    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..(count>0 and "  [color=1,0.72,0.3]•[/color]" or "")
+    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..((count>0 or refused>0) and "  [color=1,0.72,0.3]•[/color]" or "")
     local eye=row.contents.show;local built=row.contents.built;local t=state.parent_template
     if eye and built then
       -- Two display switches per reference in the template editor: shown or hidden, and built or ghosts. They take
@@ -391,7 +394,7 @@ function M.refresh_rows(player,state)
         or (item.name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)
       if hidden then label.caption='[color=0.55,0.55,0.55]'..label.caption..'[/color]' end
     end
-    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · last row wins\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
+    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · built only where this instance has room\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(refused>0 and (" · "..refused..(refused==1 and " part has" or " parts have").." no room here") or "")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
   end
   for _, element in pairs(player.gui.screen.children) do
     if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end

@@ -63,6 +63,33 @@ function M.plain(err)
 end
 -- The panel of stopped work with its reason and buttons, moved up until all of it is on screen. Also called
 -- while work stands stopped: a panel stored in a save keeps the place it had, and the window may have changed.
+-- A red frame on a left-out object goes the moment the object stands there; it never outlives its reason.
+-- Max created the next instance, all 254 left-out rails were built, and their frames stayed for ten minutes.
+function M.sweep_marks()
+  local db=R.store();local surface=db and db.world_surface
+  if not (surface and surface.valid) then return end
+  if not storage.fabric_left_marks then
+    -- Frames drawn by an older version are not recorded: taken from what is drawn (only these frames expire).
+    storage.fabric_left_marks={}
+    for _,drawn in ipairs(rendering.get_all_objects(script.mod_name)) do
+      if drawn.valid and drawn.type=='rectangle' and drawn.surface==surface and drawn.time_to_live>0 then
+        local a,b=drawn.left_top.position,drawn.right_bottom.position
+        if a and b then table.insert(storage.fabric_left_marks,{x=(a.x+b.x)/2,y=(a.y+b.y)/2,mark=drawn}) end
+      end
+    end
+  end
+  local kept={}
+  for _,entry in ipairs(storage.fabric_left_marks) do
+    if entry.mark.valid then
+      local stands=false
+      for _,actual in ipairs(surface.find_entities_filtered{position={entry.x,entry.y},name=entry.name}) do
+        if actual.type~='entity-ghost' and actual.force.name=='player' then stands=true;break end
+      end
+      if stands then entry.mark.destroy() else kept[#kept+1]=entry end
+    end
+  end
+  storage.fabric_left_marks=kept
+end
 function M.keep_on_screen(player)
   local panel=player.gui.screen.fabric_loading
   local reason=panel and panel.reason
@@ -112,8 +139,10 @@ function M.tick(dispatch,complete,rejected)
               n=n+1;if cell_id~=0 then inside=inside+1 end
               local at=entry.spec.position
               if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..entry.cause..')' end
-              rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
-                left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}
+              storage.fabric_left_marks=storage.fabric_left_marks or {}
+              table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,
+                mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
+                  left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
             end
           end
           table.sort(list)

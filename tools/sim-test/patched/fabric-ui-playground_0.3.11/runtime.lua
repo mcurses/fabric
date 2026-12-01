@@ -1324,10 +1324,104 @@ local function keep_boundary_signals(desired,cell,placements)
   end
 end
 
+-- What a neighbour extends into this instance's square and could not be built there: {name, position (world),
+-- direction, cause, neighbor}. Nothing of the instance is removed for it.
+local function fill_neighbors(scratch,force,cell,fill)
+  local ignore={}
+  for _,e in ipairs(scratch.find_entities_filtered{area=cell.bounds,to_be_deconstructed=true}) do ignore[e]=true end
+  local left,tried={},{}
+  -- What the player built in this instance himself (by hand, or as a local change of a template) is not part of
+  -- the composition, but it holds its spot against a neighbour all the same: it stands in here while the
+  -- neighbours' parts are tried.
+  local stand_ins={}
+  local function stand_in(changes)
+    for _,c in ipairs(changes or {}) do
+      if c.after and not c.tile and c.kind=='Added' and prototypes.entity[c.after.name] then
+        local ok,made=pcall(scratch.create_entity,{name=c.after.name,force=force,direction=c.after.direction,
+          position={cell.center.x+c.after.position.x,cell.center.y+c.after.position.y}})
+        if ok and made then stand_ins[#stand_ins+1]=made end
+      end
+    end
+  end
+  for _,ref in ipairs(cell.items or {}) do stand_in(ref.patches) end
+  stand_in(cell.hand)
+  local function refuse(e,pos,cause,neighbor)
+    left[#left+1]={name=e.name,position=pos,direction=e.direction or 0,cause=cause,neighbor=neighbor}
+  end
+  for _,placement in ipairs(fill) do
+    local data=S.copy(placement.snapshot)
+    local kept,numbers={},{}
+    for _,e in ipairs(data.entities or {}) do
+      local pos={x=e.position.x+placement.center.x,y=e.position.y+placement.center.y}
+      if S.inside(pos,cell.bounds) and not S.find(scratch,e,placement.center) then
+        local cause=Builder.in_the_way(scratch,force,e,placement.center,ignore)
+        if cause then refuse(e,pos,cause,placement.neighbor)
+        else kept[#kept+1]=e;numbers[e.entity_number]=true;tried[#tried+1]={e=e,pos=pos,placement=placement} end
+      end
+    end
+    local wires={}
+    for _,w in ipairs(data.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=w end end
+    data.entities,data.wires,data.tiles=kept,wires,nil
+    if kept[1] then S.place(scratch,force,data,placement.center,cell.bounds,true) end
+  end
+  for _,made in ipairs(stand_ins) do if made.valid then made.destroy() end end
+  S.settle(scratch,force)
+  local function near_refused_rail(pos)
+    for _,entry in ipairs(left) do
+      if prototypes.entity[entry.name].type:find('rail',1,true) and not prototypes.entity[entry.name].type:find('signal',1,true)
+        and math.abs(entry.position.x-pos.x)<=4 and math.abs(entry.position.y-pos.y)<=4 then return true end
+    end
+  end
+  -- The game refuses a part without naming a cause (a rail across another rail): it is left out as well.
+  for _,t in ipairs(tried) do
+    if not S.find(scratch,t.e,t.placement.center) then
+      local ghosts=scratch.find_entities_filtered{ghost_name=t.e.name,position=t.pos,radius=0.05,force=force}
+      if not ghosts[1] then refuse(t.e,t.pos,nil,t.placement.neighbor) end
+    end
+  end
+  -- A signal or stop whose rail was left out would stand as a ghost for ever.
+  for _,t in ipairs(tried) do
+    local kind=prototypes.entity[t.e.name].type
+    if (kind=='rail-signal' or kind=='rail-chain-signal' or kind=='train-stop') and not S.find(scratch,t.e,t.placement.center)
+      and near_refused_rail(t.pos) then
+      local gone=false
+      for _,g in ipairs(scratch.find_entities_filtered{ghost_name=t.e.name,position=t.pos,radius=0.05,force=force}) do g.destroy();gone=true end
+      if gone then refuse(t.e,t.pos,'its rail has no room',t.placement.neighbor) end
+    end
+  end
+  return left
+end
+-- The neighbours' parts that have no room in this instance; with a neighbour's cell id only that one's.
+function M.neighbor_left(cell,neighbor)
+  local out={}
+  for index,entry in ipairs(cell.neighbor_left or {}) do
+    if not neighbor or entry.neighbor==neighbor then out[#out+1]={index=index,entry=entry} end
+  end
+  return out
+end
+-- Whether a save still holds what an older version did: a neighbour's part where an instance's own object
+-- belongs, or outward parts built around nature.
+function M.needs_world_repair()
+  local db=M.store()
+  if db.outer_wild_rev~=1 and db.world_outer_regions and db.world_outer_regions[1] then return true end
+  for _,cell in ipairs(db.cells or {}) do if M.neighbor_refill(cell) then return true end end
+  return false
+end
+function M.neighbor_refill(cell)
+  local has=false
+  for _,ref in ipairs(cell.items or {}) do if ref.neighbor then has=true end end
+  if not has then return false end
+  return cell.neighbor_fill_rev~=1
+end
 function M.run_task(player,task,background)
   local db=M.store();local job=background or storage.fabric_job
   assert(not db.attached or player.force.index==db.force_index,'Fabric player changed force during this job.')
   if task.kind=='generate_region' then generate(task.surface,task.bounds)
+  elseif task.kind=='clear_wild_region' then
+    -- The land an instance's outward parts reach into is cleared as a whole, not only under each part: rails
+    -- through a forest left the next instance's ground half wild (Max, 2026-12-01). Instance squares are skipped.
+    Builder.clear_wild_region(db.world_surface,player.force,task.bounds,db.cells)
+    if task.once then db.outer_wild_rev=1 end
   elseif task.kind=='generate' then task.surface.request_to_generate_chunks(task.position,0);task.surface.force_generate_chunk_requests()
   elseif task.kind=='floor' then floor(task.surface,task.bounds,task.name)
   elseif task.kind=='clear' then S.clear(task.surface,task.bounds)
@@ -1389,7 +1483,7 @@ function M.run_task(player,task,background)
       for _,cell in ipairs(db.cells) do if S.inside(pos,cell.bounds) then return false end end
       return true
     end
-    local outer={};local regions={}
+    local outer={};local regions={};local forced={}
     for _,cell in ipairs(db.cells) do
       local parts={};local plan={};plans[cell.id]=plan
       for _,ref in ipairs(cell.items) do
@@ -1400,7 +1494,7 @@ function M.run_task(player,task,background)
           local data=clipped(snapshot,center,function(pos)return S.inside(pos,cell.bounds) end)
           if data then
             parts[#parts+1]={ref=ref.id,snapshot=data,center=center}
-            plan[#plan+1]={kind='place',snapshot=snapshot,center=center,bounds=cell.bounds}
+            plan[#plan+1]={kind='place',snapshot=snapshot,center=center,bounds=cell.bounds,neighbor=ref.neighbor}
           end
         end
       end
@@ -1410,7 +1504,11 @@ function M.run_task(player,task,background)
       if not before and not db.world_generations and not task.prime and not task.inspect then
         legacy_generations[cell.id]=read_legacy_generation(cache[cell.id])
       end
-      if cache[cell.id]~=signature and not same_parts(legacy_generations[cell.id],parts) then
+      -- An instance with a neighbour is rendered anew once: in older saves a neighbour's part replaced the
+      -- instance's own objects.
+      local refill=not task.inspect and not task.prime and M.neighbor_refill(cell)
+      if refill then forced[cell.id]=true end
+      if refill or (cache[cell.id]~=signature and not same_parts(legacy_generations[cell.id],parts)) then
         cells[#cells+1]=cell
       end
       for _,layer in ipairs(cell_layers(cell)) do
@@ -1434,7 +1532,9 @@ function M.run_task(player,task,background)
     local previous_outer_parts=before and before.outer or db.world_outer_generation or read_legacy_generation(previous_outer)
     local outer_changed=outer_signature~=previous_outer and not same_parts(previous_outer_parts,outer)
     db.last_rebuilt_cells=#cells
-    if #cells==0 and not outer_changed then
+    -- Once per save: nature and enemies leave the land the instances' outward parts reach into (Instant build).
+    local wild_once=not robots and db.outer_wild_rev~=1 and #regions>0
+    if #cells==0 and not outer_changed and not wild_once then
       if tx and tx.planning then insert_tasks{{kind='world_slot_commit'}} end
       return
     end
@@ -1466,7 +1566,17 @@ function M.run_task(player,task,background)
       if next(removed) then tasks[#tasks+1]={kind='outer_removals',removed=removed} end
       for _,part in ipairs(additions) do
         tasks[#tasks+1]={kind='generate_region',surface=sf,bounds=S.shift_bounds(S.bounds(part.snapshot),part.center)}
+        if not robots and not wild_once then
+          tasks[#tasks+1]={kind='clear_wild_region',bounds=S.shift_bounds(S.bounds(part.snapshot),part.center)}
+        end
         tasks[#tasks+1]={kind='place',snapshot=part.snapshot,center=part.center,cell=0,additive=true}
+      end
+    end
+    if wild_once then
+      local at=1
+      for _,region in ipairs(regions) do
+        table.insert(tasks,at,{kind='generate_region',surface=sf,bounds=region})
+        table.insert(tasks,at+1,{kind='clear_wild_region',bounds=region,once=true});at=at+2
       end
     end
     for _,cell in ipairs(cells) do
@@ -1474,7 +1584,7 @@ function M.run_task(player,task,background)
       local previous=generations_before and generations_before[cell.id] or legacy_generations[cell.id]
       local pending=RobotBuilder.work()
       local needs_robot_merge=robots and pending and pending.scopes[cell.id]
-      local additions=not needs_robot_merge and cell.observed and Builder.plan(previous,generations[cell.id])
+      local additions=not forced[cell.id] and not needs_robot_merge and cell.observed and Builder.plan(previous,generations[cell.id])
       if additions and not Builder.has_overlap(additions,cell) then
         incremental[cell.id] = additions
       elseif cell.baseline then
@@ -1505,7 +1615,7 @@ function M.run_task(player,task,background)
           tasks[#tasks+1]={kind='place',snapshot=part.snapshot,center=part.center,cell=cell.id,additive=true,ghosts=part.ghosts}
         end
       else
-        tasks[#tasks+1]={kind='world_shadow',cell=cell.id,placements=plans[cell.id]}
+        tasks[#tasks+1]={kind='world_shadow',cell=cell.id,placements=plans[cell.id],fill=true}
       end
     end
     tasks[#tasks+1]={kind=robots and 'world_finish_robots' or 'world_finish_rails'}
@@ -1701,10 +1811,20 @@ function M.run_task(player,task,background)
     generate(scratch,cell.bounds)
     S.clear(scratch,cell.bounds)
     floor(scratch,cell.bounds,'refined-concrete')
+    -- An instance's square belongs to the instance. Its own parts are composed first, in their order; what a
+    -- neighbour extends into the square is then added only where a spot is free, and never replaces anything.
+    local fill={}
     for _,placement in ipairs(task.placements) do
-      S.place(scratch,player.force,placement.snapshot,placement.center,cell.bounds)
+      if placement.neighbor then fill[#fill+1]=placement
+      else S.place(scratch,player.force,placement.snapshot,placement.center,cell.bounds) end
     end
     S.settle(scratch,player.force)
+    -- A step planned by an older version (work that was stopped and comes out of a save) does not say which
+    -- placements are a neighbour's: it runs as it was planned, and the instance is rendered once more afterwards.
+    if task.fill then
+      job.neighbor_left=job.neighbor_left or {}
+      job.neighbor_left[cell.id]=fill[1] and fill_neighbors(scratch,player.force,cell,fill) or {}
+    end
     local desired,_,staged=S.capture(scratch,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
     if job.build_mode=='robots' then keep_boundary_signals(desired,cell,task.placements) end
     local previous=cell.baseline or S.empty()
@@ -1902,6 +2022,9 @@ function M.run_task(player,task,background)
   elseif task.kind=='baseline' then
     local cell=db.cells[task.cell]
     M.update_instance_tag(player,cell)
+    if job.neighbor_left and job.neighbor_left[cell.id] then
+      cell.neighbor_left=job.neighbor_left[cell.id];cell.neighbor_fill_rev=1
+    end
     local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
     local additions=task.additions or (task.shadow and job.shadow_plans[cell.id])
     if additions then
