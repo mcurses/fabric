@@ -47,6 +47,20 @@ lists them).
   `RENDER_REV` in `runtime.lua`: areas built before are rendered once more from the stored template, never while
   they hold an unstitched edit.
 
+**Instances side by side**
+
+- An instance's square belongs to that instance. What a neighbour extends into it exists only so the rails work:
+  it is built where the square has room and never removes or replaces anything there, neither template content
+  nor what was placed by hand. A part without room is left out without a stop and without a red frame; the
+  "Neighbors" row counts it ("2 parts have no room here") and its panel lists it with "Go there". It is tried
+  again whenever the instance is rendered. The composition pasted an instance's parts in their order with
+  "replace what is in the way", the neighbour last: creating Instance 2 took two curved rails and a chest of
+  Bay spine out of Instance 1 and put two rail signals there. *"wenn ich eine Cell nebendran create, soll das
+  niemals die umliegenden Cells kaputt machen"* (Max, 2026-12-01)
+- A new rule for how instances are composed repairs the saves made before it, once, by itself, and tells the
+  player (`neighbor_fill_rev` per instance, `needs_world_repair`). Work that was planned by the older version and
+  comes out of a save runs as it was planned and is repaired after.
+
 **The Template Library**
 
 - The player is in the map editor whenever a template is open, no matter which button opened it. Every new way to
@@ -126,6 +140,13 @@ lists them).
 - The panel of stopped work is on screen with its reason and all its buttons at every UI scale, also when it
   comes out of a save (`keep_on_screen` in `jobs.lua`). The buttons were added to a panel placed for two lines
   at the lower edge and ended below the screen. *"its cut off"* (Max, 2026-12-01)
+- A red frame on a left-out object goes the moment the object stands; a mark never outlives its reason
+  (`sweep_marks` in `jobs.lua`). Max created the next instance, the 254 left-out rails were built, and their
+  frames stayed: *"da sind jetzt trotzdem ganz viele, ich kann hier nicht bauen, Dinger, obwohl das schon geklärt
+  wurde"* (Max, 2026-12-01)
+- Instant build clears nature and enemies from the whole land an instance's outward parts reach into, not only
+  from under each part, and never inside an instance square. Existing saves are cleared once. *"da hatte die
+  Bäume trotzdem stehen lassen und außen rum gebaut"* (Max, 2026-12-01)
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip.
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
@@ -209,8 +230,9 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   the next Stitch. (Max, 2026-11-30: *"yes fix it"*) Saves that already hold such a record are not repaired.
 - Finished work overwrites a player's pending request for a new scan of the World (`s.world_dirty`). A one-time
   recount for older saves therefore waits until no work is under way.
-- Creating an instance beside another one also changes template objects of the neighbour (in Max's save two
-  curved rails and an empty chest of Instance 1 gave way to two rail signals; why is not looked into). A test
-  compares the player's own objects, not the raw count.
+- An instance is composed on a scratch surface by pasting its parts in order; a paste there replaces what is in
+  the way (superforced). Whatever must not win is therefore filtered before its paste and pasted in normal mode
+  (`fill_neighbors` in `runtime.lua`). The scratch surface holds template content only: what the player placed by
+  hand has to be stood in there to hold its spot. A test compares the player's own objects, not the raw count.
 - A context reference may contain the template being edited (Bay spine shown inside Universal request contains
   Universal request): its ghosts then lie on the template's identical own objects, which is not a conflict.
