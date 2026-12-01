@@ -1682,11 +1682,13 @@ function M.run_task(player,task,background)
     local cell=db.cells[task.cell]
     local transfers=job.transferred_outer and job.transferred_outer[cell.id]
     for _,entity in ipairs(db.world_surface.find_entities_filtered{area=cell.bounds}) do
-      if entity.valid and entity.type~='character' and S.inside(entity.position,cell.bounds)
-        and not Builder.transferred(entity,transfers)
-        and not (entity.type=='entity-ghost' and entity.force.name=='Fabric Preview'
-          and entity.tags and entity.tags.fabric_preview) then
-        error('Fabric cannot build instance '..cell.id..' on an occupied footprint.')
+      local obstacle=M.fresh_obstacle(db,entity,cell.bounds,player.force,transfers)
+      if obstacle=='remove' then
+        if entity.type=='cliff' then entity.destroy{do_cliff_correction=true} else entity.destroy{raise_destroy=true} end
+      elseif obstacle=='block' then
+        -- Built there after the click (the check before the work found nothing): named, so it can be taken away.
+        error('Fabric cannot build '..cell.name..': '..(entity.type=='entity-ghost' and entity.ghost_name or entity.name)
+          ..' at ('..entity.position.x..', '..entity.position.y..') stands on its square. Remove it and press Retry.')
       end
     end
   elseif task.kind=='world_settle_fresh' or task.kind=='outside_clear' then
@@ -2257,12 +2259,47 @@ function M.update_instance_tag(player,cell)
   if cell.chart_tag and cell.chart_tag.valid then cell.chart_tag.icon=icon;cell.chart_tag.text=cell.name
   else player.force.chart(M.store().world_surface,cell.bounds);cell.chart_tag=player.force.add_chart_tag(M.store().world_surface,{position=cell.center,text=cell.name,icon=icon}) end
 end
+-- What stands on the square of a new instance, for Instant build. Nature and enemies are removed for it: a tree,
+-- rock, cliff, nest, worm or biter holds nothing of the player's. What the player (or a friendly force) built is
+-- never removed. Ore stays under the floor; items on the ground, robots in flight and parts of neighbouring
+-- instances that reach in are neither removed nor in the way.
+local fresh_ignored={resource=true,['item-entity']=true,['highlight-box']=true,character=true,['character-corpse']=true,
+  ['construction-robot']=true,['logistic-robot']=true,corpse=true,['rail-remnants']=true,fire=true,explosion=true,
+  smoke=true,['smoke-with-trigger']=true,['particle-source']=true,projectile=true,beam=true,stream=true,sticker=true,
+  ['speech-bubble']=true,['artillery-flare']=true,lightning=true}
+local fresh_nature={tree=true,['simple-entity']=true,cliff=true,fish=true}
+function M.fresh_obstacle(db,entity,bounds,force,transfers)
+  if not entity.valid or fresh_ignored[entity.type] or not S.inside(entity.position,bounds) then return nil end
+  if entity.type=='entity-ghost' and entity.force.name=='Fabric Preview' and entity.tags and entity.tags.fabric_preview then return nil end
+  if Builder.transferred(entity,transfers) or Builder.transferred(entity,db.world_outer_receipts) then return nil end
+  -- Other neutral objects (a crash site's wreck) may hold something: they are named, not removed.
+  if force.is_enemy(entity.force) or (entity.force.name=='neutral' and fresh_nature[entity.type]) then return 'remove' end
+  return 'block'
+end
 function M.create_instance(player,position)
   local db=M.store();local w,h=db.world_width,db.world_height
   local center={x=math.floor((position.x+w/2)/w)*w,y=math.floor((position.y+h/2)/h)*h}
   for _,cell in ipairs(db.cells) do if cell.center.x==center.x and cell.center.y==center.y then return cell end end
   M.validate_build_template(db.world_origin)
   local id=#db.cells+1;local bounds=box(center,w,h)
+  if db.build_mode~='robots' then
+    -- Refused before anything starts: a stop in the middle of the work would leave a half-made instance and no way on.
+    local sf=db.world_surface
+    sf.request_to_generate_chunks(center,math.ceil(math.max(w,h)/64)+1);sf.force_generate_chunk_requests()
+    local first,count=nil,0
+    for _,entity in ipairs(sf.find_entities_filtered{area=bounds}) do
+      if M.fresh_obstacle(db,entity,bounds,player.force)=='block' then count=count+1;first=first or entity end
+    end
+    if first then
+      local ghost=first.type=='entity-ghost'
+      player.print({'','[Fabric] Create instance refused: ',ghost and {'',first.ghost_localised_name,' (ghost)'} or first.localised_name,
+        ' at [gps='..first.position.x..','..first.position.y..','..sf.name..'] stands on the square',
+        count>1 and (', and '..(count-1)..' more objects') or '',
+        '. Fabric removes trees, rocks, cliffs and enemies for a new instance, nothing else. Remove '
+        ..(count>1 and 'them' or 'it')..' and click again. Nothing was changed.'})
+      return nil
+    end
+  end
   local cell={id=id,name='Instance '..id,center=center,bounds=bounds,left_top=bounds.left_top,right_bottom=bounds.right_bottom,items={},groups={}}
   cell.items[1]=prepare_ref{id=db.next_ref,template_id=db.world_origin,origin=true,x=0,y=0};db.next_ref=db.next_ref+1
   db.cells[id]=cell

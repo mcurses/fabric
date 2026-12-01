@@ -260,6 +260,33 @@ local function in_the_way(surface, force, entity, center, ignore)
 end
 
 M.in_the_way = in_the_way
+
+-- Instant build takes nature and enemies out of the way of what it places: a tree, rock, cliff, nest, worm or
+-- biter holds nothing of the player's. Parts that reach beyond an instance's square land on wild land too
+-- (Max, 2026-12-01: a new instance next to trees and nests stopped with no way on).
+local nature = {tree = true, ['simple-entity'] = true, cliff = true, fish = true}
+local function clear_wild_area(surface, force, area)
+  for _, actual in ipairs(surface.find_entities_filtered{area = area}) do
+    if actual.valid and actual.type ~= 'entity-ghost' then
+      if actual.force.name == 'neutral' and nature[actual.type] then
+        if actual.type == 'cliff' then actual.destroy{do_cliff_correction = true} else actual.destroy{raise_destroy = true} end
+      elseif force.is_enemy(actual.force) then
+        actual.destroy{raise_destroy = true}
+      end
+    end
+  end
+end
+local function clear_wild(surface, force, entities, center)
+  for _, entity in ipairs(entities) do
+    local proto = prototypes.entity[entity.name]
+    local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
+    local box, quarter = proto.collision_box, (entity.direction or 0) % 8 == 4
+    local w = (quarter and box.right_bottom.y - box.left_top.y or box.right_bottom.x - box.left_top.x) / 2
+    local h = (quarter and box.right_bottom.x - box.left_top.x or box.right_bottom.y - box.left_top.y) / 2
+    if proto.type:find('rail', 1, true) then w, h = w + 2, h + 2 end
+    clear_wild_area(surface, force, {{at.x - w, at.y - h}, {at.x + w, at.y + h}})
+  end
+end
 M.spec_key = key
 
 function M.place(surface, force, part, receipts, deferred_rails)
@@ -320,6 +347,7 @@ function M.place(surface, force, part, receipts, deferred_rails)
     local kind = prototypes.entity[entity.name].type
     return (part.ghosts and part.ghosts[entity.entity_number]) or (deferred_rails and (kind:find('rail', 1, true) or kind == 'train-stop')) or false
   end
+  clear_wild(surface, force, pending.entities, part.center)
   paste()
   -- One object that does not fit makes the game refuse the whole layer. Those with something in their way are
   -- left out and the rest is pasted again, until nothing new turns up.
@@ -459,6 +487,8 @@ function M.settle_rails(pending, receipts)
         if not ghost.valid or world_key(ghost)~=id then
           blocked(id,'the exact construction ghost was changed')
         end
+        local box=ghost.bounding_box
+        clear_wild_area(ghost.surface,ghost.force,{{box.left_top.x-2,box.left_top.y-2},{box.right_bottom.x+2,box.right_bottom.y+2}})
         local _,body=ghost.silent_revive{raise_revive=true}
         if body then
           assert(world_key(body)==id,'Fabric observed an unexpected rail build result for '..id)
@@ -472,7 +502,19 @@ function M.settle_rails(pending, receipts)
   end
   for _,id in ipairs(keys) do
     if pending[id] then
-      if pending[id].required then blocked(id,'the authored rail still needs its support or track') end
+      local request=pending[id]
+      if request.required then
+        -- Left out, not a stop: the rail's support or track is missing because that part was left out before,
+        -- and a stop here could only be left by loading an older save. The part is tried again with the next Stitch.
+        local ghost,job=request.entity,storage.fabric_job
+        if not (job and ghost.valid) then blocked(id,'the authored rail still needs its support or track') end
+        job.skipped=job.skipped or {}
+        job.skipped[request.cell]=job.skipped[request.cell] or {}
+        job.skipped[request.cell][id]=job.skipped[request.cell][id] or {cause='its support or track is missing',
+          spec={name=ghost.ghost_name,position={x=ghost.position.x,y=ghost.position.y},direction=ghost.direction,quality=ghost.quality.name}}
+        receipts[request.cell][id]=nil
+        ghost.destroy()
+      end
       pending[id]=nil
     end
   end

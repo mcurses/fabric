@@ -147,6 +147,16 @@ events.on_event(defines.events.on_tick,function(e)
     storage.fabric_patches_rescanned=true
     for _,s in pairs(storage.players) do s.world_dirty=true end
   end
+  if not storage.fabric_hand_rescanned and storage.players and not storage.fabric_job then
+    -- A save of an older version lists what the player built in an instance as a template's patches. Counted again
+    -- once, and only when no work is under way: finished work resets the request.
+    storage.fabric_hand_rescanned=true
+    for _,s in pairs(storage.players) do s.world_dirty=true end
+  end
+  if e.tick%60==0 and storage.fabric_job and storage.fabric_job.error then
+    local owner=game.get_player(storage.fabric_job.player)
+    if owner then jobs.keep_on_screen(owner) end
+  end
   if storage.fabric_refresh_requested then
     storage.fabric_refresh_requested=nil
     if R.store() and not R.store().attached and R.retire_world_rows() then
@@ -362,7 +372,7 @@ handle_click=function(e)
     elseif a=='anchor_apply' then R.refresh_metadata(p,R.template(e.data.id))
     elseif a=='create_instance' then
       local cell=R.create_instance(p,t.position or p.position)
-      if job then job.result={cell_id=cell.id} end
+      if job and cell then job.result={cell_id=cell.id} end
       sync(p,s);refresh(p,s)
     elseif a=='show_usages' then usages.show(p,s)
     elseif a=='usages_close' then usages.close(p)
@@ -853,8 +863,8 @@ if script.active_mods['fabric-ui-test-driver'] then
       storage.fabric_snapshot=db
       local template=R.create(player,{name='Builder fixture',width=32,height=32,padding=0,is_origin=true})
       db.world_origin=template.id
-      local a=R.create_instance(player,{x=0,y=0})
-      local b=R.create_instance(player,{x=96,y=0})
+      local a=assert(R.create_instance(player,{x=0,y=0}),'the square is occupied')
+      local b=assert(R.create_instance(player,{x=96,y=0}),'the square is occupied')
       storage.players[index]=nil
       local s=state(player)
       sync(player,s)

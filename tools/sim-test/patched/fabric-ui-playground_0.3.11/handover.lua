@@ -35,7 +35,7 @@ function M.prepare(player)
     bounds.right_bottom.y=math.max(bounds.right_bottom.y,b.right_bottom.y+32)
   end
   player.force.chart(db.collection_surface,bounds);player.force.chart_all(db.collection_surface)
-  local cell=R.create_instance(player,{x=0,y=0});cell.name='Starter Grid';cell.icon='item/blueprint'
+  local cell=assert(R.create_instance(player,{x=0,y=0}),'Fabric could not create the Starter Grid: an object stands on its square.');cell.name='Starter Grid';cell.icon='item/blueprint'
   R.update_instance_tag(player,cell)
   for _,p in pairs(game.players) do p.teleport(cell.center,db.world_surface) end
   game.delete_surface(holding)

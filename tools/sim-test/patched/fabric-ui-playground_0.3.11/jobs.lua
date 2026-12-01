@@ -61,6 +61,19 @@ function M.plain(err)
   if not text:find('[%.!%?]$') then text=text..'.' end
   return text
 end
+-- The panel of stopped work with its reason and buttons, moved up until all of it is on screen. Also called
+-- while work stands stopped: a panel stored in a save keeps the place it had, and the window may have changed.
+function M.keep_on_screen(player)
+  local panel=player.gui.screen.fabric_loading
+  local reason=panel and panel.reason
+  if not reason then return end
+  local text=type(reason.caption)=='string' and reason.caption or ''
+  local height=(120+20*math.ceil(#text/34))*player.display_scale
+  local at=panel.location
+  if not at then return end
+  local y=math.max(0,math.min(at.y,player.display_resolution.height-height))
+  if y~=at.y then panel.location={x=at.x,y=y} end
+end
 function M.tick(dispatch,complete,rejected)
   local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
   local player=game.get_player(job.player);if not player then return end
@@ -182,8 +195,12 @@ function M.tick(dispatch,complete,rejected)
       panel.status.tooltip=M.plain(job.error)
       -- The reason is on the panel itself, not only in a tooltip and the chat: stopped work says why where it stopped.
       if panel.reason then panel.reason.destroy() end
-      local reason=panel.add{type='label',name='reason',caption=(M.plain(job.error):gsub(' Use /fabric retry when ready%.$',''))}
+      local text=(M.plain(job.error):gsub(' Use /fabric retry when ready%.$',''))
+      local reason=panel.add{type='label',name='reason',caption=text}
       reason.style.single_line=false;reason.style.width=300
+      -- The panel grows with the reason and the buttons. It was placed for two lines at the lower screen edge, and
+      -- the buttons, the only way on, ended below the screen (Max, 2026-12-01: "its cut off").
+      M.keep_on_screen(player)
       -- Built anew at every stop: the reason, and with it the ways out, may differ from the stop before.
       if panel.job_buttons then panel.job_buttons.destroy() end
       do
