@@ -35,6 +35,12 @@ lists them).
   own object, the own one is taken (`Slots.own_under`). *"wenn zwei Sachen auf der gleichen Stelle sind und eins
   davon ist der Preview, dann meine ich nie das Preview, sondern das, was da in meinem Template … tatsächlich drin
   ist"* (Max, 2026-11-29)
+- What the player builds inside an instance and no template has is the instance's own content: "Placed by hand",
+  one closed line with a count. It is not a change, is never filed under a template or a slot because of where it
+  stands, and "Discard Changes" never touches it. It gets into a template only when the player selects objects
+  and names the template ("Stitch into…"); the objects then stay standing with what they hold. *"im real Game wäre
+  es so, dass unglaublich viel Stuff placed by hand wäre … das soll dann schon einfach so eine eigene Category sein,
+  die nicht ausgeklappt sind"* (Max, 2026-12-01)
 - An own object identical to an object of a reference (same kind, spot, direction) stays the template's own. The
   game lets one be pasted over the other; the reference then counted it as its own and the next Stitch deleted it
   from the template (36 inserters of Science Exporter in Max's save). When the render changes who owns what, raise
@@ -109,6 +115,17 @@ lists them).
   Whoopsie, das ist so, man kann halt jetzt nicht weiterspielen."* (Max, 2026-11-29)
 - Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
   It keeps only what holds something, and the stop names that object and what it holds.
+- Instant build on wild land removes nature and enemies by itself (trees, rocks, cliffs, nests, worms, biters),
+  on the new instance's square and wherever its parts reach beyond it. Anything else on the square refuses the
+  click before any work starts and names the object with a map link; nothing is created half-way. Max created an
+  instance among trees and nests, got "cannot build instance 2 on an occupied footprint" with Retry as the only
+  button and could not go on. (Max, 2026-12-01: *"Nature and enemies"*; *"Das ist auch noch irgendwie so ein
+  Dead End."*)
+- A part that cannot be built because another part was left out before (an elevated rail whose support is
+  missing) is left out too, never a stop: it is tried again with the next Stitch.
+- The panel of stopped work is on screen with its reason and all its buttons at every UI scale, also when it
+  comes out of a save (`keep_on_screen` in `jobs.lua`). The buttons were added to a panel placed for two lines
+  at the lower edge and ended below the screen. *"its cut off"* (Max, 2026-12-01)
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip.
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
@@ -190,5 +207,10 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   a cybersyn2 combinator's tags). A newly built object is therefore recorded as the template has it, not as it
   stood right after the paste; recorded the other way, 8 to 12 untouched objects were listed as "Changed" after
   the next Stitch. (Max, 2026-11-30: *"yes fix it"*) Saves that already hold such a record are not repaired.
+- Finished work overwrites a player's pending request for a new scan of the World (`s.world_dirty`). A one-time
+  recount for older saves therefore waits until no work is under way.
+- Creating an instance beside another one also changes template objects of the neighbour (in Max's save two
+  curved rails and an empty chest of Instance 1 gave way to two rail signals; why is not looked into). A test
+  compares the player's own objects, not the raw count.
 - A context reference may contain the template being edited (Bay spine shown inside Universal request contains
   Universal request): its ghosts then lie on the template's identical own objects, which is not a conflict.
