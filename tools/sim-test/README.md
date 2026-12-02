@@ -28,7 +28,7 @@ an entity removed by hand. After every gesture these are checked:
 | Check | Meaning |
 |---|---|
 | work queue jammed | Fabric holds a failed step and takes no further work |
-| step failed, released with its button | a step failed, and the Dismiss or Retry button on its panel freed the queue |
+| step failed, released with its button | a step failed, and a button on its panel (Dismiss, Retry, Leave it there) freed the queue |
 | control answers with an error | an enabled control led to an error in the log |
 | control does nothing | an enabled control changed nothing visible and said nothing |
 | work never finishes | the queue is still busy 2400 ticks later, not waiting for robots |

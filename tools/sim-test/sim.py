@@ -447,19 +447,26 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                 job = state.get("job")
                 error = lambda line: re.sub(r"^.*?\.lua:\d+: (?:__[^ ]+\.lua:\d+: )*", "", line)
                 if job and job.get("error"):
-                    # A player's way out: the Dismiss or Retry button on the panel of stopped work.
-                    way_out = [x for x in sim.call("view")["elements"] if x.get("action") in ("job_dismiss", "job_retry")]
-                    if way_out:
-                        released = gesture(sim, "click", way_out[0]["i"])
-                        if released["done"] and not (released["state"].get("job") or {}).get("error"):
-                            found("step failed, released with its button", error(job["error"]),
-                                  f'"{what}" was offered and then failed: {error(job["error"])} '
-                                  f'The {way_out[0].get("caption")} button released the queue.', path, episode)
-                            path.append(f'click button "{way_out[0].get("caption")}"')
-                            if kind != "mine":
-                                banned.add(label(e))
-                            state = released["state"]
+                    # A player's ways out: the buttons on the panel of stopped work, tried in the order a player
+                    # would: Dismiss or Retry first, then "Leave it there" when the reason does not go away.
+                    freed = None
+                    for action in ("job_dismiss", "job_retry", "job_leave"):
+                        button = next((x for x in sim.call("view")["elements"] if x.get("action") == action), None)
+                        if not button:
                             continue
+                        released = gesture(sim, "click", button["i"])
+                        path.append(f'click button "{button.get("caption")}"')
+                        if released["done"] and not (released["state"].get("job") or {}).get("error"):
+                            freed = button
+                            break
+                    if freed:
+                        found("step failed, released with its button", error(job["error"]),
+                              f'"{what}" was offered and then failed: {error(job["error"])} '
+                              f'The {freed.get("caption")} button released the queue.', path, episode)
+                        if kind != "mine":
+                            banned.add(label(e))
+                        state = released["state"]
+                        continue
                     found("work queue jammed", error(job["error"]),
                           f'after "{what}" Fabric\'s work queue holds a failed step and takes no further work: '
                           + error(job["error"]), path, episode)
