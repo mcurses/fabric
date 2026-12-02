@@ -427,6 +427,8 @@ handle_click=function(e)
     elseif a=='fabric_settings' then settings.show(p)
     elseif a=='settings_close' then settings.close(p)
     elseif a=='settings_apply' then settings.apply(p);refresh(p,s)
+    elseif a=='ref_member' then
+      if s.parent_template then R.toggle_reference_member(p,s.parent_template,t.id);review.changes(s.parent_template,true);ui.refresh_rows(p,s);refresh(p,s) end
     elseif a=='ref_toggle' or a=='ref_built' then
       -- The pointer rests on the row: drop its hover preview first, or a hidden reference stays on screen until
       -- the pointer leaves.

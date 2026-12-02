@@ -289,6 +289,8 @@ local function create_row(player,item)
     show.style.size=28;show.style.margin=0;show.visible=false
     local built=contents.add{type='sprite-button',name='built',sprite='utility/ghost_cursor',style='tool_button',tags={action='ref_built',id=item.id}}
     built.style.size=28;built.style.margin=0;built.visible=false
+    local member=contents.add{type='sprite-button',name='member',sprite='utility/check_mark',style='tool_button',tags={action='ref_member',id=item.id}}
+    member.style.size=28;member.style.margin=0;member.visible=false
     local remove=components.reference_remove(contents,{name="remove",
       tags={action="remove", id=item.id}, tooltip="Remove "..item.name})
     remove.style.margin=0
@@ -374,15 +376,24 @@ function M.refresh_rows(player,state)
       and #runtime.neighbor_left(state.camera_area,type(item.neighbor)=='number' and item.neighbor or nil) or 0
     local label=player.gui.screen[row_name(item.id)].contents.item_name
     label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..((count>0 or refused>0) and "  [color=1,0.72,0.3]•[/color]" or "")
-    local eye=row.contents.show;local built=row.contents.built;local t=state.parent_template
-    if eye and built then
+    local eye=row.contents.show;local built=row.contents.built;local member=row.contents.member;local t=state.parent_template
+    if eye and built and member then
       -- Two display switches per reference in the template editor: shown or hidden, and built or ghosts. They take
       -- their room from the drag grip (60) and the name, so the row keeps its width.
       local shown_here=state.workspace=='collection' and t and not item.placement_draft and not item.neighbor and not item.origin and true or false
       local display=shown_here and runtime.reference_display(t,item) or nil
       local hidden=display=='hidden'
-      eye.visible=shown_here;built.visible=shown_here
-      row.contents.grip.style.width=shown_here and 28 or 60;label.style.width=shown_here and NAME_WIDTH-32 or NAME_WIDTH
+      eye.visible=shown_here;built.visible=shown_here;member.visible=shown_here
+      row.contents.grip.style.width=shown_here and 28 or 60;label.style.width=shown_here and NAME_WIDTH-64 or NAME_WIDTH
+      -- The third switch is the one that is not display: pressed in, the reference is part of the template (Stitch
+      -- stores it, every instance builds it); out, it is context only. Like any edit it reaches the World at Stitch.
+      member.toggled=not item.preview_only
+      local cycle=item.preview_only and t and item.template_id and runtime.depends(item.template_id,t.id)
+      member.enabled=not cycle
+      member.tooltip=cycle and (item.name..' is context only. It contains '..t.name..', so it cannot become part of it.')
+        or item.preview_only
+        and (item.name..' is context only: Stitch does not store it and the World does not build it. Click to make it part of this template; the instances build it after Stitch.')
+        or (item.name..' is part of this template: every instance builds it. Click to make it context only; the instances lose it after Stitch.')
       eye.sprite=hidden and 'utility/close_black' or 'fabric-ui-eye'
       -- A row says two different things and each has one place. Whether the reference belongs to the template
       -- (stored by Stitch, placed in the World) is the one word behind its name. How it is shown here is told by

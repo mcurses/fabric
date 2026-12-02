@@ -2273,6 +2273,21 @@ function M.toggle_reference_built(player,t,id)
   area.ref_as[id]=want~=natural and want or nil
   redraw_reference(player,t,ref,before)
 end
+-- Part of the template or context only. This is an edit to the template, stitched like any other; how the
+-- reference is shown here stays as it was, so nothing is re-rendered and no own object is touched.
+-- *"wäre noch meine eigene Option, wenn ich das gereferenced reinbaken will"* (Max, 2026-12-02)
+function M.toggle_reference_member(player,t,id)
+  local area=t.area;local ref=area and child(t,id);if not ref then return end
+  local before=M.reference_display(t,ref)
+  -- A context reference that contains this template cannot become part of it: that is a cycle.
+  if ref.preview_only and M.depends(ref.template_id,t.id) then return end
+  ref.preview_only=not ref.preview_only
+  if before~='hidden' then
+    area.ref_as=area.ref_as or {}
+    area.ref_as[id]=before~=(ref.preview_only and 'ghost' or 'built') and before or nil
+  end
+  t.review_cache=nil
+end
 function M.remove_reference(player,state,id)
   local target=state.workspace=='collection' and state.parent_template or state.camera_area
   if not target then return end

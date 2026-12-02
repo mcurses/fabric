@@ -181,7 +181,7 @@ function M.show(player,state)
   panel.position_picker.visible=false
   panel.add{type='button',name='position_button',caption='Cell origin',tags={action='placement_positions'}}.style.width=348
   rotation_picker(panel).visible=false
-  if state.parent_template then panel.add{type='checkbox',name='preview_only',caption='Only as context (not part of this template)',state=false,tags={action='placement_preview_only'},tooltip='Ticked: the reference is only shown here to see how things fit; Stitch does not store it and the World does not get it. Unticked: it becomes part of this template. How it is shown (hidden, ghosts, built) is chosen on its row either way.'} end
+  if state.parent_template then panel.add{type='checkbox',name='preview_only',caption='Only as context (not part of this template)',state=true,tags={action='placement_preview_only'},tooltip='Ticked: the reference is only shown here to see how things fit; Stitch does not store it and the World does not get it. Unticked: it becomes part of this template. How it is shown (hidden, ghosts, built) is chosen on its row either way.'} end
   local hint=panel.add{type="label",name="hint",caption=""}
   hint.style.single_line=false; hint.style.maximal_width=348
   local button=panel.add{type="button",name="confirm",caption="Add Template",tags={action="placement_confirm"}}
