@@ -35,6 +35,10 @@ lists them).
   own object, the own one is taken (`Slots.own_under`). *"wenn zwei Sachen auf der gleichen Stelle sind und eins
   davon ist der Preview, dann meine ich nie das Preview, sondern das, was da in meinem Template … tatsächlich drin
   ist"* (Max, 2026-11-29)
+- The same holds for the cursor: the game selects a preview ghost over the real object under it, and a preview ghost
+  cannot be mined ("item cannot be mined"). The selection is moved to the real object (`on_selected_entity_changed`
+  in `control.lua`), so mining, rotating and opening act on it. *"i wanna remove the signal, not the ghost"*
+  (Max, 2026-12-02)
 - What the player builds inside an instance and no template has is the instance's own content: "Placed by hand",
   one closed line with a count. It is not a change, is never filed under a template or a slot because of where it
   stands, and "Discard Changes" never touches it. It gets into a template only when the player selects objects
