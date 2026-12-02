@@ -83,6 +83,11 @@ lists them).
   removal, against every preview ghost in the area whoever drew it. Only the template's own visible objects are
   marked; an identical own object on the spot is no conflict. *"da ist oben ein Belt, der eigentlich kollidieren
   müsste mit einer Schiene … die werden mir nicht angezeigt"* (Max, 2026-11-29)
+- Adding a reference shows where it lands before it lands. A fixed position (Cell origin) offers the rotation in
+  the dialog; "Place freely" removes the preview at the fixed position and puts the template itself at the cursor,
+  where R rotates it. Only where nothing is built at once (robots, an attached save) is a spot selected instead,
+  with the rotation from the dialog. *"Jetzt habe ich den Ghost immer noch an der Stelle … Hab aber kein Preview,
+  wo ich es eigentlich gerade hinplace."* (Max, 2026-12-02)
 - Whatever is shown beside the template (the base grid under it, a reference, a preview) can be switched off and on
   with one click, per reference with the eye on its row. Showing or hiding is display only: it is not a change, and
   the reference stays part of the template. *"If I reference a template, I want a simple toggle to show and hide it."*
@@ -127,6 +132,9 @@ lists them).
 
 **The work queue**
 
+- The World's parts in another order are the same World: the robot plan compares them as a set and has no work
+  for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
+  could not be switched on again ("could not confirm every placed entity").
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
