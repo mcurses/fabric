@@ -706,6 +706,23 @@ events.on_event(defines.events.on_player_cursor_stack_changed,function(e)
   end
   if s then safe(p,function() hand.cursor_changed(p,s) end) end
 end)
+-- The cursor means the real object, never a preview ghost lying over it: mining, rotating, opening and copying act on
+-- what is selected, and a preview ghost cannot be mined ("item cannot be mined"). The game prefers the ghost, so the
+-- selection is moved to the object under it, the one of the same kind first. *"i wanna remove the signal, not the
+-- ghost"* (Max, 2026-12-02)
+events.on_event(defines.events.on_selected_entity_changed,function(e)
+  local p=game.get_player(e.player_index)
+  local ghost=p and p.selected
+  if not (ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.force.name=='Fabric Preview') then return end
+  local best
+  for _,o in pairs(ghost.surface.find_entities_filtered{position=ghost.position,force=p--[[@as LuaPlayer]].force}) do
+    if o.valid and o.type~='entity-ghost' and o.prototype.selectable_in_game and o.name~='fabric-editor-power' then
+      if o.name==ghost.ghost_name then best=o;break end
+      best=best or o
+    end
+  end
+  if best and p then p.selected=best end
+end)
 events.on_event(defines.events.on_chunk_generated,function(e) R.on_chunk(e.surface,e.area) end)
 local function attach_workspace(player, size)
   assert(not R.store(), 'This save already has a Fabric workspace.')
