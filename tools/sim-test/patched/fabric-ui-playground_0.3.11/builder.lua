@@ -688,10 +688,11 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
     for _, connection in ipairs(connector.connections) do
       local target = connection.target
       local signature = wire_key(world_key(entity), connector.wire_connector_id, world_key(target.owner), target.wire_connector_id)
-      -- Ordinary same-force pole-to-pole copper is managed by Factorio's
-      -- electric grid. Native mining preserves both neighboring poles.
-      -- A change the player discards or stitches by name may drop its pole's own copper too.
-      local copper = (native or explicit) and entity.type == 'electric-pole' and target.owner.type == 'electric-pole'
+      -- Ordinary same-force pole-to-pole copper is managed by Factorio's electric grid: a pole wires itself to the
+      -- poles around it when it is built (a slot's substation to the Grid's pole), no template records that wire,
+      -- and it goes with the pole however the pole is removed, by robots, by hand or by Instant build. Both
+      -- neighbouring poles stay. Refusing it stopped every Instant removal of a slot that holds a substation.
+      local copper = entity.type == 'electric-pole' and target.owner.type == 'electric-pole'
         and target.owner.force == entity.force and connector.wire_connector_id == defines.wire_connector_id.pole_copper
         and target.wire_connector_id == defines.wire_connector_id.pole_copper
       local internal=private and connection.origin==defines.wire_origin.script and private[target.owner.unit_number]==target.owner
