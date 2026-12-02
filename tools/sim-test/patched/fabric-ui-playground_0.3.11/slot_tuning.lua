@@ -35,7 +35,9 @@ function M.apply(root,state)
         local b=el.slot_remove;y(b,t.remove_y);b.style.left_margin=t.remove_x+(kind=='slots' and t.remove_gap or 0);b.style.right_margin=-t.remove_x
         b.style.width=t.remove_width;b.style.height=t.remove_height
         if kind=='slots' and el.slot_label then
-          el.slot_label.style.width=math.max(30,130-(t.remove_width-16)-(t.anchor_width-130)-(t.preview_width-90)-t.remove_gap)
+          -- The order handle and the rename button take their room from the label (ui.lua builds them in the row).
+          local extra=(el.slot_handle and 20 or 0)+(el.slot_rename and 28 or 0)
+          el.slot_label.style.width=math.max(30,130-(t.remove_width-16)-(t.anchor_width-130)-(t.preview_width-90)-t.remove_gap-extra)
           if el.anchor_button then el.anchor_button.style.width=el.preview_button and t.anchor_width or (t.anchor_width+t.preview_width+4) end
           if el.preview_button then el.preview_button.style.width=t.preview_width end
         end

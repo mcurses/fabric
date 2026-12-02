@@ -596,7 +596,7 @@ function M.slot_reference(ref,index)
   local slot=(host.slot_definitions or {})[index]
   if not id or not slot then return nil end
   local filler=M.template(id);if not slot.anchor or not filler.slot_anchor then return nil end
-  local proxy=S.copy(ref);proxy.template_id=id;proxy.name='Slot '..index..' · '..filler.name;proxy.icon=filler.icon
+  local proxy=S.copy(ref);proxy.template_id=id;proxy.name=(slot.name or ('Slot '..index))..' · '..filler.name;proxy.icon=filler.icon
   proxy.slot_assignments=nil;proxy.slot_transform=Slots.transform(slot,filler);proxy.patches={}
   for _,c in ipairs(ref.patches or {}) do if c.slot==index then proxy.patches[#proxy.patches+1]=c end end
   return proxy
@@ -2354,7 +2354,7 @@ function M.assign_slots(player,state,ref_id,assignments)
   local host=M.template(ref.template_id)
   for index,id in pairs(assignments) do
     local filler=M.template(id);local why=Slots.incompatible_reason(host,(host.slot_definitions or {})[index],filler)
-    assert(not why,'Slot '..index..' cannot take '..(filler and filler.name or 'this template')..': '..(why or '')..'.')
+    assert(not why,Slots.name(host,index)..' cannot take '..(filler and filler.name or 'this template')..': '..(why or '')..'.')
     if state.parent_template then assert(not M.depends(id,target.id),'This assignment would create a cycle.') end
   end
   if not state.parent_template then

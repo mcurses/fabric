@@ -155,22 +155,52 @@ function M.configure(t,count,eligible)
   for _,host in ipairs(runtime().catalog()) do prune(host.children);prune(host.committed_refs) end
   for _,cell in ipairs(runtime().store().cells) do prune(cell.items) end
 end
-function M.remove(t,index)
-  assert(t.slot_definitions[index],'Missing slot')
-  table.remove(t.slot_definitions,index)
+-- A slot keeps the name the player gave it; only a name never given ("Slot 3") follows the slot's number.
+local function renumber(t)
+  for i,slot in ipairs(t.slot_definitions) do if not slot.named then slot.name='Slot '..i end end
+end
+function M.name(t,index)
+  local slot=t and (t.slot_definitions or {})[index]
+  return slot and slot.name or ('Slot '..index)
+end
+-- Everything that names a slot by its number follows when the numbers change: the previews, what every instance
+-- and every template using this one fills into it, and the changes filed under it. map(old) gives the new number,
+-- nil when the slot is gone.
+local function renumber_uses(t,map)
   local previews={}
-  for i,id in pairs(t.slot_previews or {}) do if i~=index then previews[i>index and i-1 or i]=id end end
+  for i,id in pairs(t.slot_previews or {}) do local j=map(i);if j then previews[j]=id end end
   t.slot_previews=previews
-  for i,slot in ipairs(t.slot_definitions) do slot.name='Slot '..i end
   local function shift(refs)
-    for _,ref in ipairs(refs or {}) do if ref.template_id==t.id and ref.slot_assignments then
-      local next_assignments={}
-      for i,id in pairs(ref.slot_assignments) do if i~=index then next_assignments[i>index and i-1 or i]=id end end
-      ref.slot_assignments=next_assignments
+    for _,ref in ipairs(refs or {}) do if ref.template_id==t.id then
+      if ref.slot_assignments then
+        local next_assignments={}
+        for i,id in pairs(ref.slot_assignments) do local j=map(i);if j then next_assignments[j]=id end end
+        ref.slot_assignments=next_assignments
+      end
+      for _,change in ipairs(ref.patches or {}) do if type(change.slot)=='number' and change.slot>0 then change.slot=map(change.slot) end end
     end end
   end
   for _,host in ipairs(runtime().catalog()) do shift(host.children);shift(host.committed_refs) end
   for _,cell in ipairs(runtime().store().cells) do shift(cell.items) end
+end
+function M.remove(t,index)
+  assert(t.slot_definitions[index],'Missing slot')
+  table.remove(t.slot_definitions,index)
+  renumber(t)
+  renumber_uses(t,function(i) if i~=index then return i>index and i-1 or i end end)
+end
+-- Moving a slot changes its number only: its anchor, what fills it and its changes go with it.
+function M.move(t,index,to)
+  local slots=t.slot_definitions or {}
+  assert(slots[index] and slots[to],'Missing slot')
+  slots[index],slots[to]=slots[to],slots[index]
+  renumber(t)
+  renumber_uses(t,function(i) if i==index then return to elseif i==to then return index end return i end)
+end
+function M.rename(t,index,name)
+  local slot=assert((t.slot_definitions or {})[index],'Missing slot')
+  name=(name or ''):match('^%s*(.-)%s*$')
+  if name=='' then slot.named=nil;slot.name='Slot '..index else slot.named=true;slot.name=name:sub(1,40) end
 end
 function M.seed()
   local R=runtime();local db=R.store();if db.slots_schema==3 then return end
@@ -324,7 +354,7 @@ function M.pick(player,state,slot)
   local panel=player.gui.screen.fabric_ui_metadata;if panel then panel.visible=false end
   -- No window of its own: the anchor button in the Edit Template window shows that a click on the map is awaited.
   local old=player.gui.screen.fabric_anchor_prompt;if old then old.destroy() end
-  pcall(function() player.create_local_flying_text{text=(slot>0 and ('Slot '..slot) or 'Template')..' anchor: click an object of this template',create_at_cursor=true} end)
+  pcall(function() player.create_local_flying_text{text=(slot>0 and M.name(t,slot) or 'Template')..' anchor: click an object of this template',create_at_cursor=true} end)
 end
 -- A click on the map can land on something that is not the template's own while an own object stands on the same
 -- spot: a preview ghost lying over it, an object of a reference or of the base grid. The player then means the

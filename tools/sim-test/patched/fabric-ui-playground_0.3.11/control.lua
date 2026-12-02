@@ -80,6 +80,8 @@ local function close_children(p,s)
     local panel=p.gui.screen[name];if panel and panel.valid then panel.destroy() end
   end
   s.slot_picker=nil
+  -- A delete question or a name being typed belongs to the slot row it stands in: it ends with the window's content.
+  s.slot_delete_ask=nil;s.slot_rename=nil
   if s.anchor_pick then Slots.cancel(p,s) end
 end
 local function shown(p,s)
@@ -315,7 +317,7 @@ handle_click=function(e)
     if t.action=='slot_eligible' and not e.data then return end
     if t.action=='slot_assign' and not e.data then e.data={value=t.value} end
     local expensive={cleanup_templates=true,edit_commit=true,edit_discard=true,change_reset=true,patch_accept=true,patch_commit=true,patch_discard=true,
-      hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
+      hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,slot_move=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
     if not job and (t.action=='slot_add' or t.action=='slot_eligible') then local count=#(s.parent_template.slot_definitions or {})+(t.action=='slot_add' and 1 or 0);local eligible=t.action=='slot_eligible' and e.data.value or false;local ok,reason=Slots.can_configure(s.parent_template,count,eligible);if not ok then p.print(reason);refresh(p,s);return end end
     if t.action=='metadata_save' and not job then local ok,reason=metadata.validate(p);if not ok then p.print(reason);return end end
     if not job and (t.action=='change_reset' or t.action=='patch_accept' or t.action=='patch_commit' or t.action=='patch_discard')
@@ -380,7 +382,15 @@ handle_click=function(e)
       local draft=s.pending_slots and s.pending_slots[t.id];world.clear(s)
       if draft then R.assign_slots(p,s,t.id,draft.assignments);s.pending_slots[t.id]=nil end
     elseif a=='slot_add' then Slots.configure(s.parent_template,#(s.parent_template.slot_definitions or {})+1,false);R.store().slot_revision=(R.store().slot_revision or 0)+1;refresh(p,s)
-    elseif a=='slot_delete' then Slots.remove(s.parent_template,t.slot);R.refresh_metadata(p,s.parent_template)
+    elseif a=='slot_delete' then s.slot_delete_ask=nil;s.slot_rename=nil;Slots.remove(s.parent_template,t.slot);R.refresh_metadata(p,s.parent_template)
+    elseif a=='slot_delete_ask' then s.slot_delete_ask={template=s.parent_template.id,slot=t.slot};s.slot_rename=nil;refresh(p,s)
+    elseif a=='slot_delete_cancel' then s.slot_delete_ask=nil;refresh(p,s)
+    elseif a=='slot_move' then s.slot_delete_ask=nil;s.slot_rename=nil;Slots.move(s.parent_template,t.slot,t.to);R.refresh_metadata(p,s.parent_template)
+    elseif a=='slot_rename_open' then s.slot_rename={template=s.parent_template.id,slot=t.slot};s.slot_delete_ask=nil;refresh(p,s)
+    elseif a=='slot_rename_save' then
+      local field=e.element and e.element.valid and e.element.parent and e.element.parent.slot_label
+      if field and field.type=='textfield' then Slots.rename(s.parent_template,t.slot,field.text) end
+      s.slot_rename=nil;R.store().slot_revision=(R.store().slot_revision or 0)+1;refresh(p,s)
     elseif a=='slot_eligible' then Slots.configure(s.parent_template,#(s.parent_template.slot_definitions or {}),e.data.value);R.store().slot_revision=(R.store().slot_revision or 0)+1;refresh(p,s)
     elseif a=='anchor_apply' then R.refresh_metadata(p,R.template(e.data.id))
     elseif a=='create_instance' then
@@ -576,6 +586,13 @@ events.on_event(defines.events.on_gui_text_changed,function(e)
     if action=='placement_edit_preview' then placement_editor.preview(p,s)
     else s.preview_pending=nil;placement.fill_picker(p,s) end
   end)
+end)
+-- Enter in a slot's name field saves the name, as the check mark beside it does.
+events.on_event(defines.events.on_gui_confirmed,function(e)
+  local field=e.element
+  if not (field and field.valid and field.tags.rename_slot) or (not test_profile and field.get_mod()~=script.mod_name) then return end
+  local save=field.parent and field.parent.slot_rename
+  if save and save.valid then handle_click{player_index=e.player_index,element=save} end
 end)
 events.on_event(defines.events.on_gui_checked_state_changed,function(e)
   if not e.element.valid or (not test_profile and e.element.get_mod()~=script.mod_name) then return end

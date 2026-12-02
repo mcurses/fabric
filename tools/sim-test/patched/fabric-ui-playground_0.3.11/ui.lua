@@ -481,7 +481,45 @@ function M.build(player, state)
       end
       local line=(frame or manager).add{type='flow',direction='horizontal',raise_hover_events=true,tags={preview_anchor=i,slot_tune_kind='slots'}}
       line.style.height=28;line.style.width=388;line.style.horizontal_spacing=4;line.style.vertical_align='center'
-      line.add{type='label',name='slot_label',caption=label..(anchor and ('  [entity='..anchor.name..']') or ' · inactive'),style='bold_label',raise_hover_events=true,tags={preview_anchor=i}}.style.width=i>0 and 130 or 176
+      -- Deleting a slot takes what fills it out of every instance: the × asks in the row itself, no pop-up.
+      -- (Max, 2026-12-02: "aus Versehen mit einem Klicken Slot gelöscht. Da hätte ich gerne eine Confirmation.")
+      local ask=state.slot_delete_ask
+      if i>0 and ask and ask.template==t.id and ask.slot==i then
+        local uses=0
+        for _,cell in ipairs(runtime.store().cells) do for _,ref in ipairs(cell.items or {}) do
+          if ref.template_id==t.id and (ref.slot_assignments or {})[i] then uses=uses+1 end
+        end end
+        local question=line.add{type='label',name='slot_label',caption='Delete '..label..'?',style='bold_label',
+          tooltip='Deletes '..label..' from '..t.name..'. What is filled into it is taken out of '..uses..(uses==1 and ' instance' or ' instances')..' in the World.'}
+        question.style.width=192;question.style.font_color={1,0.63,0.1}
+        local yes=line.add{type='button',caption='Delete',style='red_button',tags={action='slot_delete',slot=i},
+          tooltip='Delete '..label..' and take what fills it out of '..uses..(uses==1 and ' instance' or ' instances')..'.'}
+        yes.style.width=92;yes.style.height=28
+        local no=line.add{type='button',caption='Cancel',tags={action='slot_delete_cancel',slot=i},tooltip='Keep '..label..'.'}
+        no.style.width=92;no.style.height=28
+      else
+      if i>0 then
+        -- Order handle: Factorio's windows cannot drag a row, so the handle moves a slot one place up or down.
+        local handle=line.add{type='flow',name='slot_handle',direction='vertical'};handle.style.vertical_spacing=0
+        local count=#(t.slot_definitions or {})
+        for _,step in ipairs{{-1,'utility/collapse','up'},{1,'utility/expand','down'}} do
+          local to=i+step[1];local can=to>=1 and to<=count
+          local b=handle.add{type='sprite-button',sprite=step[2],style='frame_action_button',enabled=can,
+            tags={action='slot_move',slot=i,to=to},
+            tooltip=can and ('Move '..label..' '..step[3]..'. What fills it in every instance moves with it; nothing in the World changes.')
+              or (label..' is already the '..(step[1]<0 and 'first' or 'last')..' slot.')}
+          b.style.width=16;b.style.height=14;b.style.padding=0
+        end
+      end
+      local renaming=i>0 and state.slot_rename and state.slot_rename.template==t.id and state.slot_rename.slot==i
+      if renaming then
+        local field=line.add{type='textfield',name='slot_label',text=label,tags={rename_slot=i},tooltip='Enter or the check mark saves the name. An empty name gives the slot its number back.'}
+        field.style.width=130;field.focus();field.select_all()
+        line.add{type='sprite-button',name='slot_rename',sprite='utility/check_mark',style='tool_button',tags={action='slot_rename_save',slot=i},tooltip='Save the name'}.style.size=24
+      else
+        line.add{type='label',name='slot_label',caption=label..(anchor and ('  [entity='..anchor.name..']') or ' · inactive'),tooltip=label,style='bold_label',raise_hover_events=true,tags={preview_anchor=i}}.style.width=i>0 and 130 or 176
+        if i>0 then line.add{type='sprite-button',name='slot_rename',sprite='utility/rename_icon',style='tool_button',tags={action='slot_rename_open',slot=i},tooltip='Rename '..label}.style.size=24 end
+      end
       local space=line.add{type='empty-widget',raise_hover_events=true,tags={preview_anchor=i}};space.style.horizontally_stretchable=true
       local change=line.add{type='button',name='anchor_button',caption=anchor and 'Change anchor' or 'Select anchor',raise_hover_events=true,tags={action='slot_anchor_pick',slot=i,preview_anchor=i}}
       change.style.width=i>0 and (preview and 224 or 130) or 170;change.style.height=28
@@ -495,7 +533,8 @@ function M.build(player, state)
         local button=line.add{type='button',name='preview_button',caption='Preview',enabled=anchor~=nil,raise_hover_events=true,tags={action='slot_preview_open',slot=i,preview_anchor=i}}
         button.style.width=90;button.style.height=28
       end
-      if i>0 then components.reference_remove(line,{name='slot_remove',tags={action='slot_delete',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Delete slot and its assignments'}) end
+      if i>0 then components.reference_remove(line,{name='slot_remove',tags={action='slot_delete_ask',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Delete '..label..' and what fills it (asks first)'}) end
+      end
       if preview then
         local row=components.reference_frame(frame,{direction='horizontal',raise_hover_events=true,tags={preview_anchor=i}})
         row.style.width=388;row.style.height=36
@@ -508,7 +547,7 @@ function M.build(player, state)
         components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
       end
     end
-    for i,slot in ipairs(t.slot_definitions or {}) do anchor_row(i,slot.anchor,'Slot '..i) end
+    for i,slot in ipairs(t.slot_definitions or {}) do anchor_row(i,slot.anchor,slot.name or ('Slot '..i)) end
     manager.add{type='button',caption='+ Add a Slot',enabled=#(t.slot_definitions or {})<32,tags={action='slot_add'}}.style.width=396
     manager.add{type='checkbox',caption='Can be filled into a slot',state=t.slot_eligible or false,enabled=#(t.slot_definitions or {})==0,tags={action='slot_eligible'}}
     if t.slot_eligible then anchor_row(0,t.slot_anchor,'Template anchor') end
