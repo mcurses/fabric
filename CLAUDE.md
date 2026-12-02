@@ -127,6 +127,11 @@ lists them).
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
   Whoopsie, das ist so, man kann halt jetzt nicht weiterspielen."* (Max, 2026-11-29)
+- A pole's power wire to the poles around it goes with the pole, however the pole is removed. The game draws that
+  wire by itself when a pole is built, no template records it, and refusing it stopped every Instant removal of a
+  slot that holds a substation ("it has a connection outside this change"). The game cannot tell that wire from one
+  pulled by hand, so both go, as when the player mines the pole himself; a red or green circuit wire to something
+  outside the change still stops the removal, with "Leave it there". (Max, 2026-12-02: *"yes fix it"*)
 - Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
   It keeps only what holds something, and the stop names that object and what it holds.
 - Instant build on wild land removes nature and enemies by itself (trees, rocks, cliffs, nests, worms, biters),
