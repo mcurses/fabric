@@ -181,6 +181,14 @@ lists them).
   fit again after the same shift, or one lost anchor has one candidate); otherwise the row asks for a new anchor.
   Max moved Bay spine's three stops 10 tiles and every slot went grey with "Commit or reselect the source
   anchor". (Max, 2026-11-30: *"yes"*, on "make anchors follow their object")
+- One click never takes something out of the World. Deleting a slot asks first, in its own row (Delete / Cancel,
+  the count of instances that lose what fills it), no pop-up; the question ends with the window's content.
+  *"aus Versehen mit einem Klicken Slot gelöscht. Da hätte ich gerne eine Confirmation."* (Max, 2026-12-02)
+- A slot's number is only its place in the list. Moving a slot (the arrows on its row) or deleting one before it
+  carries everything filed under its number along: anchor, preview, what each instance and each template fills
+  into it, its changes. A move changes nothing in the World. A name the player gave stays; only a name never
+  given ("Slot 3") follows the number. *"Handles an den Slot, dass ich die reordern kann. Und Renaming für Slots
+  auch."* (Max, 2026-12-02)
 
 ## When Max names one oddity
 
