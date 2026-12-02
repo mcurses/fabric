@@ -97,6 +97,13 @@ lists them).
   stays a preview, a contained reference shown as ghosts stays contained, and Stitch stores neither. *"manchmal ist
   es voll geil, wenn die Stationen … und die Rails wirklich gebaut sind … Aber dann will man das nur kurz haben und
   dann wieder ausschalten"* (Max, 2026-11-29)
+- Whether a reference is part of the template is its own switch on the row (pressed in: part of it), apart from
+  how it is shown. It is an edit like any other: one pending change, stored by Stitch, undone by switching back or
+  Discard; the World follows at Stitch. A new reference starts as context: baking one in is the rarer wish and is
+  chosen on purpose. A reference that contains the template cannot become part of it (greyed out, with the reason).
+  Max found Universal request and Trash sender built in every Bay spine instance because the box was unticked by
+  default: *"Das sind References, nicht Teile von dem Template. Die sollen doch nicht mitgebaut werden."*
+  (Max, 2026-12-02: *"Beides, context als default und den Switch pro Row"*)
 - One preview ghost per spot, shared by everything that draws previews (underlay, row hover, slot preview): draw
   with `G.show`, remove with `G.clear`, never destroy a preview ghost directly. Two drawers each placing their own
   set left only signals and stations after one of them cleared: Max's "nur solange ich über den Button hover" bug.
