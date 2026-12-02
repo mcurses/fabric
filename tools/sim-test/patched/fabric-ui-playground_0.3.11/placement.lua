@@ -145,15 +145,20 @@ function M.refresh(player,state)
   panel.position_picker.selected_index=math.max(1,math.min(selected,#choices))
   panel.position_button.caption=choices[panel.position_picker.selected_index]
   local custom=panel.position_picker.selected_index==#choices
-  local can_mirror,reason=true,nil
-  if custom then can_mirror,reason=M.can_mirror(template.id) end
+  local can_mirror,reason=M.can_mirror(template.id)
   local db=runtime.store()
   draft.rotation_only=not can_mirror
-  draft.selection_placement=draft.rotation_only or (db and (db.attached or db.build_mode=='robots'))
-  rotation.visible=custom and draft.selection_placement
+  -- Placing freely puts the template itself at the cursor (a blueprint: it is seen where it lands, R rotates it).
+  -- Only where nothing can be built at once (robots, an attached save) is a spot selected instead; there the
+  -- rotation is chosen here. A fixed position (Cell origin) takes its rotation from here too.
+  -- (Max, 2026-12-02: "Hab aber kein Preview, wo ich es eigentlich gerade hinplace.")
+  draft.selection_placement=db and (db.attached or db.build_mode=='robots') or false
+  rotation.visible=not custom or draft.selection_placement
   rotation.fabric_placement_flip_h.visible=can_mirror
   rotation.fabric_placement_flip_v.visible=can_mirror
-  panel.hint.caption=reason or (custom and "Choose a point in the world with the placement cursor." or "")
+  local free_hint=draft.selection_placement and "Choose a point in the world with the placement cursor."
+    or ("The template follows the cursor; R rotates it"..(can_mirror and ", F and G mirror it." or ". "..mirror_reason))
+  panel.hint.caption=custom and free_hint or (not can_mirror and reason or "")
   panel.confirm.caption=custom and "Place freely" or (state.workspace=="collection" and "Reference Template" or "Add Template")
   M.preview(player,state,template.id,panel.position_picker.selected_index)
 end
@@ -272,7 +277,7 @@ function M.preview(player,state,id,preset_index)
     local center={x=target.center.x+(preset and preset.x or 0),y=target.center.y+(preset and preset.y or 0)}
     local snapshot=runtime.flatten(id)
     local db=runtime.store()
-    if custom and panel.fabric_placement_rotation.visible then
+    if panel and panel.fabric_placement_rotation.visible then
       snapshot=snapshots.transform(snapshot,draft_transform(panel.fabric_placement_rotation,draft.rotation_only))
     end
     if robot_world(player,draft,db) then
@@ -392,6 +397,8 @@ function M.confirm(player,state)
   local index=panel.position_picker.selected_index
   if index>#draft.template.position_presets then
     if not player.clear_cursor() then return false end
+    -- The fixed-position preview is not where the template goes now: the cursor shows that.
+    world.clear(state)
     local stack=player.cursor_stack
     if draft.selection_placement then
       stack.set_stack{name=M.rotated_tool,count=1}
@@ -424,6 +431,7 @@ function M.confirm(player,state)
   end
   local preset=draft.template.position_presets[index]
   local target=state.workspace=="collection" and state.parent_template.area or state.camera_area
+  if panel.fabric_placement_rotation.visible then draft.build=draft_transform(panel.fabric_placement_rotation,draft.rotation_only) end
   return M.finish(player,state,{x=target.center.x+preset.x,y=target.center.y+preset.y})
 end
 return M
