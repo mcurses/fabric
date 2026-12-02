@@ -55,6 +55,28 @@ end
 function M.plan(previous, desired, staging)
   if not previous or (not staging and #previous ~= #desired) then return nil end
   local result = {parts = {}, links = {}, removed_links = {}, removals = {}, settings = {}, tiles = {}, count = 0}
+  -- The same parts in another order (a slot moved up or down) stand exactly as they stand: nothing to do. Compared
+  -- place by place they looked like a removal and an addition of every object, and the full rebuild that followed
+  -- could not be confirmed under robots.
+  if #previous == #desired then
+    local function signature(part)
+      return tostring(part.ref) .. '@' .. part.center.x .. ',' .. part.center.y .. ':' .. helpers.table_to_json(part.snapshot)
+    end
+    local old, reordered = {}, false
+    for index, part in ipairs(previous) do
+      local s = signature(part); old[s] = (old[s] or 0) + 1
+      if not reordered and signature(desired[index]) ~= s then reordered = true end
+    end
+    if reordered then
+      local same = true
+      for _, part in ipairs(desired) do
+        local s = signature(part)
+        if not old[s] or old[s] == 0 then same = false break end
+        old[s] = old[s] - 1
+      end
+      if same then return result end
+    end
+  end
   local existing, surviving, new = {}, {}, {}
   for index = 1, math.max(#previous, #desired) do
     local old, part = previous[index], desired[index]
