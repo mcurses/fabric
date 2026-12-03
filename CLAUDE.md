@@ -88,6 +88,12 @@ lists them).
   where R rotates it. Only where nothing is built at once (robots, an attached save) is a spot selected instead,
   with the rotation from the dialog. *"Jetzt habe ich den Ghost immer noch an der Stelle … Hab aber kein Preview,
   wo ich es eigentlich gerade hinplace."* (Max, 2026-12-02)
+- A reference lands exactly where its preview stood, at every rotation and on every tile. The cursor snaps the
+  template to the 2-tile grid; the stored spot must be the snapped one, not the cursor's. Taken from the cursor,
+  every click on an odd tile stored it one tile off. A fixed position can be moved by an offset beside the rotation
+  (arrow buttons and arrow keys, 2 tiles a step, the grid rails need), and the preview follows each step. *"Der
+  Ghost ist immer 1 versetzt zu dem, wie es dann wirklich geplaced wird"*, *"zu Rotation auch Offset, wo ich mit
+  Pfeiltasten hoch und runter X und Y verschieben kann"* (Max, 2026-12-03)
 - Whatever is shown beside the template (the base grid under it, a reference, a preview) can be switched off and on
   with one click, per reference with the eye on its row. Showing or hiding is display only: it is not a change, and
   the reference stays part of the template. *"If I reference a template, I want a simple toggle to show and hide it."*
