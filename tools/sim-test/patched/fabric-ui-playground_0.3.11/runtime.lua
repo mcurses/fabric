@@ -2363,7 +2363,10 @@ function M.add_reference(player,state,template_id,position,transform)
   end
   db.next_ref=db.next_ref+1;M.record_usage(template_id)
   if state.workspace=='collection' then
-    local own=M.capture(target);table.insert(target.children,math.min(index or (#target.children+1),#target.children+1),ref);target.draft_dirty=true
+    -- Placed freely, the game pasted the template before Fabric saw it and may have replaced own objects (a
+    -- shift-build replaces what is in the way). The own objects are those captured before that paste; captured now,
+    -- the replaced ones were lost from the template. (Max's Bay spine lost 2 substations, 3 signals and a rail.)
+    local own=state.placement and state.placement.before or M.capture(target);table.insert(target.children,math.min(index or (#target.children+1),#target.children+1),ref);target.draft_dirty=true
     M.render_editor(player,target,own)
   else table.insert(target.items,math.min(index or (#target.items+1),#target.items+1),ref);M.rebuild_world(player) end
   return ref
