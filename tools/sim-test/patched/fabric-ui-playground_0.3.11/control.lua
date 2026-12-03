@@ -262,6 +262,12 @@ events.on_event('fabric-ui-open',function(e)
   local player = game.get_player(e.player_index)
   if player and can_open(player) then safe(player,function() open_editor(player,state(player)) end) end
 end)
+for key,d in pairs{left={-1,0},right={1,0},up={0,-1},down={0,1}} do
+  events.on_event('fabric-placement-'..key,function(e)
+    local p=game.get_player(e.player_index)
+    if p and participates(p) and not storage.fabric_job then safe(p,function() placement.nudge(p,state(p),d[1],d[2]) end) end
+  end)
+end
 events.on_event('fabric-ui-screenshot',function(e) local p=game.get_player(e.player_index);game.take_screenshot{player=p,show_gui=true,path='fabric-ui/'..game.tick..'.png'} end)
 handle_click=function(e)
   if job_button and job_button(e) then return end
@@ -492,6 +498,7 @@ handle_click=function(e)
     elseif a=='placement_edit_close' then placement_editor.close(p,s)
     elseif a=='placement_positions' then placement.positions(p,s)
     elseif a=='placement_position_pick' then placement.position_pick(p,s,t.index)
+    elseif a=='placement_offset' then if not storage.fabric_job then placement.nudge(p,s,t.dx,t.dy) end
     elseif a=='placement_toggle_preview' then s.placement.preview_enabled=not s.placement.preview_enabled;placement.restore_preview(p,s)
       if e.element and e.element.valid then local on=s.placement.preview_enabled and true or false;e.element.toggled=on;e.element.tooltip=on and 'The placement preview is shown. Click to hide it.' or 'The placement preview is hidden. Click to show it.' end
     elseif a=='placement_picker' then placement.picker(p,s);if not p.gui.screen.fabric_template_picker and s.pending_slots then Slots.preview_drafts(p,s) end

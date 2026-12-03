@@ -108,6 +108,43 @@ local function rotation_picker(panel)
     tags={action='placement_transform_preview'}}
   return rotation
 end
+-- The offset moves a fixed position (Cell origin) in steps of 2 tiles: rails only fit on the 2-tile grid, and
+-- the cursor of "Place freely" snaps to the same grid. (Max, 2026-12-03: "zu Rotation auch Offset, wo ich mit
+-- Pfeiltasten hoch und runter X und Y verschieben kann.")
+M.offset_step=2
+local function offset_picker(panel)
+  if panel.fabric_placement_offset then return panel.fabric_placement_offset end
+  local row=panel.add{type='flow',name='fabric_placement_offset',direction='horizontal'}
+  row.style.vertical_align='center';row.style.top_margin=4
+  row.add{type='label',caption='Offset'}.style.width=52
+  local function arrow(name,dx,dy,what)
+    local b=row.add{type='sprite-button',name=name,sprite='utility/hint_arrow_'..name:match('_(%a+)$'),style='tool_button',
+      tooltip='Move it '..M.offset_step..' tiles '..what..' (arrow key '..name:match('_(%a+)$')..' while this window is open)',
+      tags={action='placement_offset',dx=dx,dy=dy}}
+    b.style.size=28
+  end
+  local function value(name)
+    local l=row.add{type='label',name=name,caption='0',tooltip='Tiles from the chosen position; the preview shows where it lands.'}
+    l.style.width=44;l.style.horizontal_align='center'
+  end
+  arrow('offset_left',-1,0,'west');value('offset_x');arrow('offset_right',1,0,'east')
+  arrow('offset_up',0,-1,'north');value('offset_y');arrow('offset_down',0,1,'south')
+  return row
+end
+local function show_offset(panel,draft)
+  local row=offset_picker(panel);local o=draft.offset or {x=0,y=0}
+  local function text(axis,v) return axis..' '..(v>0 and '+' or '')..v end
+  row.offset_x.caption=text('X',o.x);row.offset_y.caption=text('Y',o.y)
+end
+function M.nudge(player,state,dx,dy)
+  local draft=state.placement;local panel=player.gui.screen[M.name]
+  if not draft or not panel or not panel.visible or not panel.fabric_placement_offset or not panel.fabric_placement_offset.visible then return false end
+  draft.offset=draft.offset or {x=0,y=0}
+  draft.offset.x=draft.offset.x+dx*M.offset_step;draft.offset.y=draft.offset.y+dy*M.offset_step
+  show_offset(panel,draft)
+  M.restore_preview(player,state)
+  return true
+end
 local function draft_transform(rotation,rotation_only)
   return {direction=rotations[rotation.fabric_placement_angle.selected_index],
     flip_horizontal=not rotation_only and rotation.fabric_placement_flip_h.state,
@@ -134,6 +171,7 @@ function M.refresh(player,state)
   panel.position_button.enabled=template~=nil
   local rotation=rotation_picker(panel)
   rotation.visible=false
+  offset_picker(panel).visible=false
   if not template then panel.template_button.caption='Click to select';panel.hint.caption='';return end
   if panel.template_button then panel.template_button.caption="[img="..template.icon.."]  "..template.name end
   template.position_presets={{name="Cell origin",x=0,y=0}}
@@ -154,6 +192,8 @@ function M.refresh(player,state)
   -- (Max, 2026-12-02: "Hab aber kein Preview, wo ich es eigentlich gerade hinplace.")
   draft.selection_placement=db and (db.attached or db.build_mode=='robots') or false
   rotation.visible=not custom or draft.selection_placement
+  panel.fabric_placement_offset.visible=not custom
+  show_offset(panel,draft)
   rotation.fabric_placement_flip_h.visible=can_mirror
   rotation.fabric_placement_flip_v.visible=can_mirror
   local free_hint=draft.selection_placement and "Choose a point in the world with the placement cursor."
@@ -181,6 +221,7 @@ function M.show(player,state)
   panel.position_picker.visible=false
   panel.add{type='button',name='position_button',caption='Cell origin',tags={action='placement_positions'}}.style.width=348
   rotation_picker(panel).visible=false
+  offset_picker(panel).visible=false
   if state.parent_template then panel.add{type='checkbox',name='preview_only',caption='Only as context (not part of this template)',state=true,tags={action='placement_preview_only'},tooltip='Ticked: the reference is only shown here to see how things fit; Stitch does not store it and the World does not get it. Unticked: it becomes part of this template. How it is shown (hidden, ghosts, built) is chosen on its row either way.'} end
   local hint=panel.add{type="label",name="hint",caption=""}
   hint.style.single_line=false; hint.style.maximal_width=348
@@ -274,7 +315,8 @@ function M.preview(player,state,id,preset_index)
   local custom=preset_index and not preset and panel and draft.template and draft.template.id==id
   if preset_index and not preset and not custom then return end
   if target then
-    local center={x=target.center.x+(preset and preset.x or 0),y=target.center.y+(preset and preset.y or 0)}
+    local o=preset and draft.offset or {x=0,y=0}
+    local center={x=target.center.x+(preset and preset.x or 0)+o.x,y=target.center.y+(preset and preset.y or 0)+o.y}
     local snapshot=runtime.flatten(id)
     local db=runtime.store()
     if panel and panel.fabric_placement_rotation.visible then
@@ -432,6 +474,7 @@ function M.confirm(player,state)
   local preset=draft.template.position_presets[index]
   local target=state.workspace=="collection" and state.parent_template.area or state.camera_area
   if panel.fabric_placement_rotation.visible then draft.build=draft_transform(panel.fabric_placement_rotation,draft.rotation_only) end
-  return M.finish(player,state,{x=target.center.x+preset.x,y=target.center.y+preset.y})
+  local o=draft.offset or {x=0,y=0}
+  return M.finish(player,state,{x=target.center.x+preset.x+o.x,y=target.center.y+preset.y+o.y})
 end
 return M

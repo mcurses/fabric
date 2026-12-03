@@ -23,6 +23,11 @@ data:extend({
   {type="custom-input", name="fabric-ui-reload", key_sequence="CONTROL + SHIFT + R", consuming="none"},
   {type="custom-input", name="fabric-ui-open", key_sequence="CONTROL + SHIFT + U", consuming="none"},
   {type="custom-input", name="fabric-ui-screenshot", key_sequence="CONTROL + SHIFT + P", consuming="none"},
+  -- Move the offset of a reference while the "Reference a Template" window is open.
+  {type="custom-input", name="fabric-placement-left", key_sequence="LEFT", consuming="none"},
+  {type="custom-input", name="fabric-placement-right", key_sequence="RIGHT", consuming="none"},
+  {type="custom-input", name="fabric-placement-up", key_sequence="UP", consuming="none"},
+  {type="custom-input", name="fabric-placement-down", key_sequence="DOWN", consuming="none"},
 })
 
 data:extend({{type='sprite',name='fabric-ui-map-white',filename='__fabric-ui-playground__/graphics/map-white.png',width=64,height=64,scale=.5,flags={'gui-icon'}}})
