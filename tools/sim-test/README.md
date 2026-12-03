@@ -38,6 +38,22 @@ and is a finding in `fuzz`:
 | World changed by a display-only gesture | a toggle, tab, picker, preview, Go there or Cancel changed the objects in an instance square (checked only in Instant build with no work queued) |
 | pending count disagrees | the editor's "N pending changes" says 0 while the template has unstitched edits, or the other way round |
 
+## Do/undo and two-way checks (`checks`)
+
+    ./sim.py --run ck --mod-source patched/fabric-ui-playground_0.3.11 checks ["Bay spine" [Refuel]]
+
+On a fresh copy of the save, opens the template (default Bay spine) in the Library and checks:
+
+- Do/undo: every eye, build and part-of switch clicked twice; adding a reference (default Refuel) at its fixed position
+  and removing it; adding it placed freely (turned, as a shift-build) and removing it; choosing an overlapping piece and
+  choosing back; an edit and Discard. Each must leave the template's own objects, its references, whether it has
+  unstitched edits, and the World as they were.
+- Two ways: the preview of a reference against where it lands; what the cursor pasted against what is stored; Stitch
+  without an edit against no change; every instance in the World against what its templates hold (what is missing must
+  be listed as a change or "No room").
+
+The results go to `~/fabric-sim/<run>-checks/checks.md`. `--keep` leaves the server running.
+
 ## Random gestures (`fuzz`)
 
 Every episode starts from a fresh copy and makes random valid gestures on whatever Fabric shows, with now and then

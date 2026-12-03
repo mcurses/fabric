@@ -334,7 +334,7 @@ local R=__SIM_R
 local function key(name,p,d) return name..' '..p.x..','..p.y..' '..(d or 0) end
 local function list(t) table.sort(t);return t end
 function __SIM.snap(name)
-  local db=R.store();local rec={own={},world={},dirty={},stored={}}
+  local db=R.store();local rec={own={},world={},dirty={},stored={},refs={}}
   for id,t in pairs(db.templates) do
     if t.area and t.area.built then
       local own={};for _,e in ipairs(R.capture(t).entities or {}) do own[#own+1]=key(e.name,e.position,e.direction) end
@@ -342,6 +342,9 @@ function __SIM.snap(name)
       local saved=t.draft_dirty;rec.dirty[id]=R.check_dirty(t);t.draft_dirty=saved
       local stored={};for _,e in ipairs(t.snapshot.entities or {}) do stored[#stored+1]=key(e.name,e.position,e.direction) end
       rec.stored[id]=list(stored)
+      local refs={};for _,r in ipairs(t.children) do refs[#refs+1]=helpers.table_to_json{r.template_id,r.x,r.y,r.direction or 0,
+        r.flip_horizontal or false,r.preview_only or false,r.slot_assignments or {},r.wins or {}} end
+      rec.refs[id]=table.concat(refs,'|')
     end
   end
   local sf=db.world_surface;local world={}
@@ -374,6 +377,9 @@ function __SIM.diff(a,b)
   end
   for _,list in pairs{out.own,out.rendered} do for i=#list,1,-1 do if not list[i].change then table.remove(list,i) end end end
   local dirty={};for id,d in pairs(y.dirty) do dirty[tostring(id)]=d end;out.dirty=dirty
+  out.dirty_changed={};out.refs_changed={}
+  for id,d in pairs(y.dirty) do if x.dirty[id]~=nil and x.dirty[id]~=d then out.dirty_changed[#out.dirty_changed+1]=names[id] end end
+  for id,r in pairs(y.refs) do if x.refs[id]~=nil and x.refs[id]~=r then out.refs_changed[#out.refs_changed+1]=names[id] end end
   rcon.print(helpers.table_to_json(out))
 end
 """
@@ -734,6 +740,9 @@ def main():
         print(f"running in {sim.dir}, from {sim.source()}")
     elif command == "stop":
         sim.stop()
+    elif command == "checks":
+        import checks
+        checks.run(sim, options.keep, *arguments[:2])
     elif command == "fuzz":
         fuzz(sim, options.seed, options.episodes, options.steps, options.keep)
     else:
