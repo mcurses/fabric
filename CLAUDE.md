@@ -199,6 +199,10 @@ lists them).
 - Instant build clears nature and enemies from the whole land an instance's outward parts reach into, not only
   from under each part, and never inside an instance square. Existing saves are cleared once. *"da hatte die
   Bäume trotzdem stehen lassen und außen rum gebaut"* (Max, 2026-12-01)
+- What a hint promises works. The cursor said "Rotate and flip like a blueprint" for a template that may only turn
+  (rail signals, train stops); a mirrored paste was then refused and the whole placement closed. The hint now names
+  only what works, and a refused paste keeps the template in the cursor with the reason. (Max, 2026-12-03:
+  *"yes build 1–4 and fix those five"*)
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip.
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
