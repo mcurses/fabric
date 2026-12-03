@@ -658,7 +658,11 @@ events.on_event(defines.events.on_pre_build,function(e)
     -- Native 2x2 absolute snapping rotates/mirrors around the grid square's
     -- center (1,1), while stored references transform around their origin.
     local pivot=S.point({x=1,y=1},transform)
-    local position={x=e.position.x+1-pivot.x,y=e.position.y+1-pivot.y}
+    -- The game snaps the blueprint to the 2x2 grid square the cursor is in; e.position is the cursor itself.
+    -- Taken unsnapped, a click on an odd tile stored the reference one tile off from its ghost. (Max, 2026-12-03:
+    -- "Der Ghost ist immer 1 versetzt zu dem, wie es dann wirklich geplaced wird.")
+    local cx,cy=math.floor(e.position.x/2)*2,math.floor(e.position.y/2)*2
+    local position={x=cx+1-pivot.x,y=cy+1-pivot.y}
     s.placement.build={position=position,direction=e.direction,flip_horizontal=e.flip_horizontal,flip_vertical=e.flip_vertical,tick=e.tick}
     s.placement.built={}
     if s.parent_template then s.placement.before=R.capture(s.parent_template) end
