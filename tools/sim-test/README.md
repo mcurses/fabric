@@ -12,6 +12,11 @@ through Fabric's own hidden test interface, so the mod's real event handlers run
 
 Options before the command:
 
+- `--package WHAT`: what the run is a copy of. `newest` (the default) is the save the player wrote last, an autosave
+  too, in any package under `~/code/fabric-testpacks/`, with that package's mods: the tests run in the state Max plays
+  in, with the templates he built. `fresh` is the start package `fabric-0.3.11-max-test.zip`. A package folder means its
+  newest save; a save file or a package zip is taken as it is. `reset` prints which save it copied and from when.
+  Neither the save nor the package is changed.
 - `--run NAME`: the run directory `~/fabric-sim/NAME` (default `main`).
 - `--slot N`: port offset, so several runs can be up at the same time (each run needs its own slot).
 - `--mod-source DIR`: use a changed copy of Fabric's source in place of the mod packed in the test package.
@@ -19,6 +24,19 @@ Options before the command:
 - `--player N`: act as the save's player N (default 1).
 - `fuzz --keep`: leave the last episode's server running, to look at where it ended.
 - `lua CODE` (a command, for debugging): runs CODE in Fabric's own Lua state; `rcon.print(...)` is the answer.
+
+## What must not change (checked after every gesture)
+
+Every gesture made with `click`, `check`, `select`, `text`, `hover`, `drag`, `mine` and every gesture of `fuzz` is
+checked against Fabric's own data before and after (the `ORACLE` in `sim.py`). A breach is printed as `BROKEN (...)`
+and is a finding in `fuzz`:
+
+| Check | Meaning |
+|---|---|
+| own objects changed | a template's own objects (what Stitch would store) changed, by a gesture that edits nothing: anything but Discard, Stitch into, accepting or discarding a change, or the player's own building |
+| opened template differs from what is stored | a template just rendered in the Library shows other objects than its stored version and says it has no unstitched edit |
+| World changed by a display-only gesture | a toggle, tab, picker, preview, Go there or Cancel changed the objects in an instance square (checked only in Instant build with no work queued) |
+| pending count disagrees | the editor's "N pending changes" says 0 while the template has unstitched edits, or the other way round |
 
 ## Random gestures (`fuzz`)
 
@@ -33,7 +51,7 @@ an entity removed by hand. After every gesture these are checked:
 | control does nothing | an enabled control changed nothing visible and said nothing |
 | work never finishes | the queue is still busy 2400 ticks later, not waiting for robots |
 | game crashed | the server process died |
-| untouched save lists patches | patches exist before any gesture |
+| untouched save lists patches | patches exist before any gesture (only for `--package fresh`: a player's save may hold changes on purpose) |
 | Instant build cannot be switched on | checked at the end of an episode |
 
 Findings go to `~/fabric-sim/<run>-fuzz-<seed>/findings.md` with the gestures that led there, and every gesture to
@@ -48,6 +66,7 @@ Findings go to `~/fabric-sim/<run>-fuzz-<seed>/findings.md` with the gestures th
 3. `player.print(...)` also writes to the log, so the tool can read what the player was told.
 4. At start the player is put into the god controller. The engine crashes when a mod moves a logged-out player who
    still owns a character into the editor.
+5. Fabric's `control.lua` ends with `__SIM_R=R`, so the checks above can read its runtime module from a console command.
 
 ## Limits
 
@@ -72,5 +91,4 @@ A fourth argument takes the player's work along: the folder of the package playe
 autosave too if that is the newest) or a save file. The script prints which save it took and from when. The new package then starts from that save, so templates changed while testing are
 kept from package to package; the original start save stays beside it as `*-original.zip`.
 
-To test against that state headless, pack `mods/` and the one save into a zip with a single top folder and pass it
-as `--package`; the fresh test package no longer has the templates the player has built since.
+`sim.py` tests against that state by default (`--package newest`).

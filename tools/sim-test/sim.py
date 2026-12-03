@@ -35,7 +35,8 @@ HOME = Path.home() / "fabric-sim"
 HERE = Path(__file__).resolve().parent
 BIN = "/Applications/factorio.app/Contents/MacOS/factorio"
 EXAMPLE_SETTINGS = "/Applications/factorio.app/Contents/data/server-settings.example.json"
-DEFAULT_PACKAGE = Path.home() / "code/fabric-testpacks/fabric-0.3.11-max-test.zip"
+PACKS = Path.home() / "code/fabric-testpacks"
+FRESH_PACKAGE = PACKS / "fabric-0.3.11-max-test.zip"  # the start save every package began from
 FABRIC = "fabric-ui-playground"
 GAME_PORT, RCON_PORT, PASSWORD = 34430, 27430, "sim"
 SPEED = 10  # game speed of the headless server; waiting is counted in game ticks
@@ -46,13 +47,48 @@ class Crashed(Exception):
     """The headless game stopped answering."""
 
 
+def newest_save(folder=None):
+    """The save the player wrote last: the newest save (an autosave too) in any test package, or in one folder."""
+    roots = [Path(folder)] if folder else [p for p in PACKS.iterdir() if p.is_dir()]
+    saves = [s for root in roots for s in (root / "saves").glob("*.zip") if not s.name.endswith("-original.zip")]
+    if not saves:
+        raise SystemExit(f"no save found in {folder or PACKS}")
+    return max(saves, key=lambda s: s.stat().st_mtime)
+
+
+def resolve_package(package):
+    """What a run is copied from: (package zip, None) or (mods folder, save file).
+
+    "newest" (the default) is the save the player wrote last, with the mods of its package; "fresh" is the start
+    package. A package folder means its newest save; a save inside a package's saves/ is taken as it is."""
+    if package == "fresh":
+        return FRESH_PACKAGE, None
+    if package == "newest":
+        save = newest_save()
+    else:
+        path = Path(package).expanduser()
+        if path.is_dir():
+            save = newest_save(path)
+        elif path.parent.name == "saves":
+            save = path
+        else:
+            return path, None
+    return save.parent.parent / "mods", save
+
+
 class Sim:
-    def __init__(self, run, package, mod_source=None):
+    def __init__(self, run, package="newest", mod_source=None):
         self.mod_source = mod_source
         self.dir = HOME / run
-        self.package = Path(package)
+        self.package, self.save = resolve_package(package)
         self.nonce = int(time.time() * 1000) % 10**9
         self.log_at = 0
+
+    def source(self):
+        if self.save:
+            stamp = time.strftime("%b %d %H:%M", time.localtime(self.save.stat().st_mtime))
+            return f"{self.save} (written {stamp})"
+        return str(self.package)
 
     # ---- building and running the copy -------------------------------------------------------------------------
 
@@ -61,13 +97,18 @@ class Sim:
         if self.dir.exists():
             shutil.rmtree(self.dir)
         self.dir.mkdir(parents=True)
-        unpacked = self.dir / "_unpacked"
-        with zipfile.ZipFile(self.package) as archive:
-            archive.extractall(unpacked)
-        (top,) = [p for p in unpacked.iterdir()]
-        for name in ("mods", "saves"):
-            shutil.move(str(top / name), str(self.dir / name))
-        shutil.rmtree(unpacked)
+        if self.save:  # a copy of the player's save and its package's mods; neither original is touched
+            shutil.copytree(self.package, self.dir / "mods")
+            (self.dir / "saves").mkdir()
+            shutil.copy2(self.save, self.dir / "saves" / self.save.name)
+        else:
+            unpacked = self.dir / "_unpacked"
+            with zipfile.ZipFile(self.package) as archive:
+                archive.extractall(unpacked)
+            (top,) = [p for p in unpacked.iterdir()]
+            for name in ("mods", "saves"):
+                shutil.move(str(top / name), str(self.dir / name))
+            shutil.rmtree(unpacked)
         self.patch_fabric()
         shutil.copytree(HERE / "driver", self.dir / "mods" / "fabric-ui-test-driver_0.0.1")
         mod_list = self.dir / "mods" / "mod-list.json"
@@ -106,6 +147,9 @@ class Sim:
                 assert loops >= 2, f"expected the connected-player loops in control.lua, found {loops}"
                 text = ("function __sim_say(to, message, ...) log({'', '[SIMSAY] ', message}) "
                         "return to.print(message, ...) end\n") + text
+                # 3. Fabric's runtime module is reachable from a console command, for the checks (ORACLE below).
+                assert re.search(r"^local R=require\('runtime'\)", text, re.M), "expected `local R=require('runtime')`"
+                text += "\n__SIM_R=R\n"
             source.write_text(text)
         assert said > 0, "no player messages found to mirror into the log"
         packed.unlink()
@@ -218,6 +262,22 @@ class Sim:
             time.sleep(0.01)
         raise SystemExit("the driver did not write its answer")
 
+    def fabric_lua(self, code):
+        return self.rcon(f"/sc __{FABRIC}__ " + code.replace("\n", " "))
+
+    def snap(self, name):
+        """Records what must not change by accident (see ORACLE)."""
+        got = self.fabric_lua(ORACLE + f" __SIM.snap('{name}')").strip()
+        if got:
+            raise SystemExit("the oracle failed: " + got)
+
+    def diff(self, a, b):
+        got = self.fabric_lua(f"__SIM.diff('{a}','{b}')").strip()
+        try:
+            return json.loads(got)
+        except json.JSONDecodeError:
+            return {"failed": got[:500]}
+
     def tick(self):
         return int(self.rcon("/sc rcon.print(game.tick)").strip())
 
@@ -259,6 +319,64 @@ class Sim:
                 return state, waited >= limit and bool(job)
             self.wait(30)
             waited += 30
+
+
+# ---- what must not change: the oracle -----------------------------------------------------------------------------
+#
+# Runs in Fabric's own Lua state. snap(name) records, under that name:
+#   own[id]   the own objects of every template rendered in the Template Library (what Stitch would store: R.capture)
+#   world     the objects standing in every instance square of the World (ghosts and plans left out)
+#   dirty[id] whether the template truly differs from what is stored (computed afresh, nothing written)
+# diff(a, b) answers, as JSON, what differs between two records.
+ORACLE = r"""
+__SIM=__SIM or {}
+local R=__SIM_R
+local function key(name,p,d) return name..' '..p.x..','..p.y..' '..(d or 0) end
+local function list(t) table.sort(t);return t end
+function __SIM.snap(name)
+  local db=R.store();local rec={own={},world={},dirty={},stored={}}
+  for id,t in pairs(db.templates) do
+    if t.area and t.area.built then
+      local own={};for _,e in ipairs(R.capture(t).entities or {}) do own[#own+1]=key(e.name,e.position,e.direction) end
+      rec.own[id]=list(own)
+      local saved=t.draft_dirty;rec.dirty[id]=R.check_dirty(t);t.draft_dirty=saved
+      local stored={};for _,e in ipairs(t.snapshot.entities or {}) do stored[#stored+1]=key(e.name,e.position,e.direction) end
+      rec.stored[id]=list(stored)
+    end
+  end
+  local sf=db.world_surface;local world={}
+  for _,c in ipairs(db.cells or {}) do
+    if c.bounds then
+      for _,e in pairs(sf.find_entities_filtered{area=c.bounds}) do
+        if e.type~='character' and e.type~='entity-ghost' and e.type~='item-entity' and e.type~='construction-robot'
+          and e.type~='logistic-robot' and e.force.name~='Fabric Preview' and e.prototype.selectable_in_game then
+          world[#world+1]=key(e.name,e.position,e.direction)
+        end
+      end
+    end
+  end
+  rec.world=list(world);__SIM[name]=rec
+end
+local function delta(a,b)
+  local n={};for _,k in ipairs(a) do n[k]=(n[k] or 0)+1 end;for _,k in ipairs(b) do n[k]=(n[k] or 0)-1 end
+  local gone,new={},{}
+  for k,v in pairs(n) do if v>0 then gone[#gone+1]=k..(v>1 and ' x'..v or '') elseif v<0 then new[#new+1]=k..(v<-1 and ' x'..-v or '') end end
+  table.sort(gone);table.sort(new)
+  if #gone==0 and #new==0 then return nil end
+  return {before=#a,after=#b,gone={table.unpack(gone,1,math.min(#gone,8))},new={table.unpack(new,1,math.min(#new,8))},gone_count=#gone,new_count=#new}
+end
+function __SIM.diff(a,b)
+  local x,y=__SIM[a],__SIM[b];local out={own={},rendered={},world=delta(x.world,y.world)}
+  local names={};for id,t in pairs(R.store().templates) do names[id]=t.name end
+  for id,own in pairs(y.own) do
+    if x.own[id] then out.own[#out.own+1]={id=id,name=names[id],change=delta(x.own[id],own)}
+    elseif not y.dirty[id] then out.rendered[#out.rendered+1]={id=id,name=names[id],change=delta(y.stored[id],own)} end
+  end
+  for _,list in pairs{out.own,out.rendered} do for i=#list,1,-1 do if not list[i].change then table.remove(list,i) end end end
+  local dirty={};for id,d in pairs(y.dirty) do dirty[tostring(id)]=d end;out.dirty=dirty
+  rcon.print(helpers.table_to_json(out))
+end
+"""
 
 
 def lua(value):
@@ -331,9 +449,64 @@ def comparable(view, state):
     return json.dumps([seen, rest], sort_keys=True)
 
 
-def gesture(sim, kind, number, argument=None):
-    """One gesture, then wait for Fabric to finish. Returns what a player could notice."""
+# Gestures that are meant to change a template's own objects. Every other gesture must leave them as they were
+# (CLAUDE.md: "Only the player's own gesture changes a template's own objects").
+EDITS_OWN = {"edit_discard", "edit_checkout", "edit_bind_blueprint", "edit_refresh_blueprint", "change_reset",
+             "patch_accept", "patch_commit", "patch_discard", "cleanup_templates", "hand_stitch"}
+# Gestures that only show, open, close or choose: the World must stay exactly as it was.
+DISPLAY_ONLY = {"toggle_underlay", "ref_toggle", "ref_built", "library_select", "library_close", "tab_close",
+                "show_usages", "usages_close", "usage_focus", "metadata_open", "metadata_close", "template_changes",
+                "tune", "tuning", "tuning_target", "fabric_controls_close", "placement_picker", "placement_search",
+                "placement_position", "placement_positions", "placement_position_pick", "placement_toggle_preview",
+                "placement_close", "placement_pick", "placement_template", "placement_offset", "placement_preview_only",
+                "placement_transform_preview", "slot_open", "slot_preview_open", "overlap_goto", "neighbor_goto",
+                "change_goto", "toggle_neighbors", "highlight_style", "remove_cancel", "slot_delete_ask",
+                "slot_delete_cancel", "slot_rename_open", "category_new", "category_close", "edit_current", "close",
+                "hover", "leave"}
+PENDING = re.compile(r"(\d+) pending change")
+
+
+def broken(sim, action, before_state, state, view):
+    """The checks that need Fabric's own data: what changed that no gesture of this kind may change."""
+    found = []
+    d = sim.diff("before", "after")
+    if "failed" in d:
+        return [("oracle failed", "oracle", d["failed"])]
+    for entry in d.get("own") or []:
+        if action not in EDITS_OWN:
+            c = entry["change"]
+            found.append(("own objects changed", (action, entry["name"]),
+                f'{entry["name"]}: {c["before"]} own objects became {c["after"]} although the gesture edits nothing; '
+                f'gone {c["gone_count"]}: {", ".join(c["gone"])}; new {c["new_count"]}: {", ".join(c["new"])}'))
+    for entry in d.get("rendered") or []:
+        c = entry["change"]
+        found.append(("opened template differs from what is stored", entry["name"],
+            f'{entry["name"]} shows {c["after"]} own objects, its stored version {c["before"]}, and it says it has no '
+            f'unstitched edit; missing {c["gone_count"]}: {", ".join(c["gone"])}; extra {c["new_count"]}: {", ".join(c["new"])}'))
+    quiet = not before_state.get("job") and not state.get("job") and state.get("build_mode") == "instant"
+    if d.get("world") and action in DISPLAY_ONLY and quiet:
+        c = d["world"]
+        found.append(("World changed by a display-only gesture", action,
+            f'{c["before"]} objects in the instance squares became {c["after"]}; gone: {", ".join(c["gone"])}; '
+            f'new: {", ".join(c["new"])}'))
+    selected = state.get("selected_template")
+    shown = [int(m.group(1)) for e in view["elements"] if e.get("caption") for m in [PENDING.search(e["caption"])] if m]
+    truth = (d.get("dirty") or {}).get(str(selected)) if selected else None
+    if shown and truth is not None and (shown[0] > 0) != truth:
+        found.append(("pending count disagrees", action,
+            f'the editor says "{shown[0]} pending changes" while the template '
+            + ("has unstitched edits" if truth else "equals what is stored")))
+    return found
+
+
+def gesture(sim, kind, number, argument=None, check=True):
+    """One gesture, then wait for Fabric to finish. Returns what a player could notice, and with check=True what the
+    oracle found broken."""
     before_view, before_state = sim.call("view"), sim.call("state")
+    action = kind if kind in ("hover", "leave") else next(
+        (e.get("action") for e in before_view["elements"] if e["i"] == number), None)
+    if check:
+        sim.snap("before")
     sim.news()
     arguments = [kind, number] + ([argument] if argument is not None else [])
     result = sim.call("act", *arguments)
@@ -342,7 +515,12 @@ def gesture(sim, kind, number, argument=None):
     state, stuck = sim.settle()
     view = sim.call("view")
     said, errors = sim.news()
+    found = []
+    if check:
+        sim.snap("after")
+        found = broken(sim, action, before_state, state, view)
     return {"done": True, "said": said, "errors": errors, "state": state, "view": view, "stuck": stuck,
+            "action": action, "broken": found,
             "changed": comparable(before_view, before_state) != comparable(view, state)}
 
 
@@ -354,6 +532,8 @@ def report(outcome):
         print("game says: " + line)
     for line in outcome["errors"]:
         print("log: " + line)
+    for kind, _, text in outcome.get("broken", []):
+        print(f"BROKEN ({kind}): {text}")
     if outcome["stuck"]:
         print("the work queue is still busy after 2400 ticks")
     if not outcome["changed"] and not outcome["said"]:
@@ -387,7 +567,7 @@ def fuzz(sim, seed, episodes, steps, keep=False):
         path = []
         state = sim.call("state")
         patches = sum(c["patches"] for c in state["instances"])
-        if patches:
+        if patches and not sim.save:  # a player's own save may hold changes of the World on purpose
             found("untouched save lists patches", "start",
                   f"before any gesture the instances list {patches} patches", path, episode)
         ended = None
@@ -408,10 +588,14 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                     thing = rng.choice(things)
                     what = f'remove {"ghost of " if thing["ghost"] else ""}{thing["name"]} by hand'
                     sim.news()
+                    before_state = sim.call("state")
+                    sim.snap("before")
                     sim.call("mine", thing["name"], thing["x"], thing["y"])
                     state, stuck = sim.settle()
                     said, errors = sim.news()
-                    outcome = {"done": True, "said": said, "errors": errors, "state": state, "stuck": stuck, "changed": True}
+                    sim.snap("after")
+                    outcome = {"done": True, "said": said, "errors": errors, "state": state, "stuck": stuck, "changed": True,
+                               "broken": broken(sim, "mine", before_state, state, sim.call("view"))}
                     kind = "mine"
                 elif roll < 0.15 and hovers:
                     e = rng.choice(hovers)
@@ -443,6 +627,8 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                 trace.flush()
                 if not outcome["done"]:
                     continue
+                for check, key, text in outcome.get("broken", []):
+                    found(check, key, f'after "{what}": {text}', path, episode)
                 state = outcome["state"]
                 job = state.get("job")
                 error = lambda line: re.sub(r"^.*?\.lua:\d+: (?:__[^ ]+\.lua:\d+: )*", "", line)
@@ -509,7 +695,7 @@ def fuzz(sim, seed, episodes, steps, keep=False):
             sim.stop()
     trace.close()
     lines = [f"# Random-gesture run, seed {seed}", "",
-             f"{episodes} episodes of up to {steps} gestures each, every episode on a fresh copy of the package.", ""]
+             f"{episodes} episodes of up to {steps} gestures each, every episode on a fresh copy of {sim.source()}.", ""]
     for finding in findings.values():
         lines += [f'## {finding["kind"]}', "", finding["text"], "",
                   f'First seen in episode {finding["episode"]} after these gestures:', ""]
@@ -524,7 +710,9 @@ def fuzz(sim, seed, episodes, steps, keep=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", default="main")
-    parser.add_argument("--package", default=str(DEFAULT_PACKAGE))
+    parser.add_argument("--package", default="newest",
+                        help='"newest" (default): the save the player wrote last, in any test package; "fresh": the '
+                             'start package; or a package folder, a save in one, or a package zip')
     parser.add_argument("--mod-source", help="folder with a changed copy of Fabric's source to test")
     parser.add_argument("--slot", type=int, default=0, help="port offset, so several runs can be up at once")
     parser.add_argument("--player", type=int, default=1, help="index of the player to operate (a joined game window is 2)")
@@ -543,7 +731,7 @@ def main():
         sim.stop()  # setup wipes the run directory, and with it the record of a server still running
         sim.setup()
         sim.start()
-        print(f"running in {sim.dir}")
+        print(f"running in {sim.dir}, from {sim.source()}")
     elif command == "stop":
         sim.stop()
     elif command == "fuzz":
