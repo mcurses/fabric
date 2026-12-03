@@ -144,6 +144,10 @@ lists them).
   (`slot_tuning.lua`), and the tuning pass wins. A control added to a row needs its room in both; the slot preview's
   Edit button stuck out of the window through two packages because only the first was changed.
 - A toggle shows its state: pressed in while on, and its tooltip says what is shown and what a click does.
+- A number on screen is computed from the data whenever its cache is gone, never read as 0 from a missing list.
+  Every re-render drops the template's change list; showing a reference as built then made the editor say
+  "0 pending changes" and grey out View Changes with no reason while 1 edit was pending. (Max, 2026-12-03:
+  *"yes build 1–4 and fix those five"*; `sim.py` now checks the count after every gesture.)
 - One fact, one place, one word. Before adding a label, ask what the row already says and through which control.
   A reference row says two things: whether the reference is part of the template (the word "(context)" behind
   its name when it is not) and how it is shown (the eye and the build button, nothing behind the name). Never a
