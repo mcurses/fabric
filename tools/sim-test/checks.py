@@ -208,9 +208,19 @@ class Checks:
             self.verdict(f"{name} lands exactly where its preview stood", self.compare_ghosts("preview", "landed"))
         else:
             self.verdict(f"{name} lands exactly where the cursor pasted it", self.compare_ghosts("pasted", "landed"))
+        self.snap("before_remove")
         removes = self.elements(r"Remove ", "remove")
         if not removes:
             return self.verdict(f"remove {name} again", "no Remove control on its row")
+        self.click(r"Remove ", "remove", index=len(removes) - 1)
+        asked = [e.get("tooltip") for e in self.elements(action="remove_confirm")]
+        popup = self.lua("rcon.print(game.players[1].gui.screen.fabric_remove_confirm and 'popup' or '')")
+        wrong = [t for t in asked if "instance" in (t or "")]
+        self.verdict(f"removing {name} asks in its row, in the template's words, no pop-up",
+                     "" if asked and not wrong and "popup" not in popup else f"question {asked!r}, {popup or 'no pop-up'}")
+        self.click(action="remove_cancel")
+        self.snap("cancelled")
+        self.verdict(f"asking to remove {name} and cancelling changes nothing", self.same("before_remove", "cancelled"))
         self.click(r"Remove ", "remove", index=len(removes) - 1)
         self.click(action="remove_confirm")
         self.snap("end")
