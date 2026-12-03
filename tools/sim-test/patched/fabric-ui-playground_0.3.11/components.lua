@@ -2,12 +2,24 @@
 local M={icons={stitch="fabric-ui-stitch",submit="utility/export_slot",reset="utility/reset",reset_white="utility/reset_white",apply_white="utility/check_mark_white"}}
 -- Every pop-up that belongs to the Edit Instance / Edit Template window opens right beside it (left of it when the
 -- screen ends there). Returns false when that window is not on screen; the caller then keeps its own place.
+-- A pop-up opens beside the Edit window, and beside the pop-ups already open there, never on top of one: the
+-- Reference dialog, its template picker and its position picker all opened at the same spot and covered each
+-- other. (Max, 2026-12-03: "yes build 1–4 and fix those five")
 function M.beside(player,panel,width)
   local root=player.gui.screen.fabric_ui_playground
   if not (root and root.valid and root.visible) or panel==root then return false end
   local scale=player.display_scale;local res=player.display_resolution
-  local x=root.location.x+428*scale
-  if x+width*scale>res.width then x=math.max(0,root.location.x-(width+8)*scale) end
+  local tags=panel.tags;tags.fabric_beside_width=width;panel.tags=tags
+  local right=root.location.x+428*scale;local left=root.location.x
+  for _,other in pairs(player.gui.screen.children) do
+    local w=other~=panel and other.valid and other.visible and other.tags.fabric_beside_width
+    if w then
+      local x=other.location.x
+      if x>=root.location.x then right=math.max(right,x+(w+8)*scale) else left=math.min(left,x) end
+    end
+  end
+  local x=right
+  if x+width*scale>res.width then x=math.max(0,left-(width+8)*scale) end
   panel.auto_center=false
   panel.location={x=x,y=math.max(0,math.min(root.location.y,res.height-240*scale))}
   return true

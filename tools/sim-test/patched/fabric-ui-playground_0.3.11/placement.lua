@@ -295,7 +295,6 @@ function M.picker(player,state,slot)
   else
     panel.auto_center=true
   end
-  components.beside(player,panel,372)
   -- Belongs to the Edit Instance / Edit Template window: open right beside it (left of it at the screen edge).
   components.beside(player,panel,360)
   panel.search.focus()
