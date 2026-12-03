@@ -408,6 +408,32 @@ function M.refresh_rows(player,state)
         or (item.name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)
       if hidden then label.caption='[color=0.55,0.55,0.55]'..label.caption..'[/color]' end
     end
+    -- Removing a reference asks in its own row, no pop-up, in the words of where it stands: a template in the
+    -- Library loses it as a pending edit, an instance in the World loses it at once.
+    -- (Max, 2026-12-03: "yes build 1–4 and fix those five")
+    local asking=state.remove_ask and state.remove_ask.id==item.id and state.remove_ask.workspace==state.workspace
+    for _,child in ipairs{'item_name','grip','show','built','member','remove'} do
+      local el=row.contents[child];if el and asking then el.visible=false end
+    end
+    if row.contents.remove_question then row.contents.remove_question.destroy() end
+    if row.contents.remove_yes then row.contents.remove_yes.destroy() end
+    if row.contents.remove_no then row.contents.remove_no.destroy() end
+    if asking then
+      local library=state.workspace=='collection' and state.parent_template
+      local where=library and state.parent_template.name or 'this instance'
+      local q=row.contents.add{type='label',name='remove_question',caption='Remove from '..where..'?',style='bold_label',
+        tooltip=library and ('Removes '..item.name..' from '..where..'. It is a pending change: Discard brings it back; the World follows at Stitch.')
+          or ('Removes '..item.name..' from this instance in the World now.')}
+      q.style.width=NAME_WIDTH-180;q.style.font_color={1,0.63,0.1};q.style.single_line=true
+      local yes=row.contents.add{type='button',name='remove_yes',caption='Remove',style='red_button',tags={action='remove_confirm',id=item.id},
+        tooltip='Remove '..item.name..' from '..where..'.'}
+      yes.style.width=88;yes.style.height=28
+      local no=row.contents.add{type='button',name='remove_no',caption='Cancel',tags={action='remove_cancel',id=item.id},tooltip='Keep '..item.name..'.'}
+      no.style.width=88;no.style.height=28
+    elseif not row.contents.item_name.visible then
+      row.contents.item_name.visible=true;row.contents.grip.visible=true
+      row.contents.remove.visible=not item.neighbor and not item.origin
+    end
     label.tooltip=(item.neighbor and "Neighbor · cannot be removed · built only where this instance has room\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(refused>0 and (" · "..refused..(refused==1 and " part has" or " parts have").." no room here") or "")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
   end
   for _, element in pairs(player.gui.screen.children) do

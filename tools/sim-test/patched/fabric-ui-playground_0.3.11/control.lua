@@ -81,7 +81,7 @@ local function close_children(p,s)
   end
   s.slot_picker=nil
   -- A delete question or a name being typed belongs to the slot row it stands in: it ends with the window's content.
-  s.slot_delete_ask=nil;s.slot_rename=nil
+  s.slot_delete_ask=nil;s.slot_rename=nil;s.remove_ask=nil
   if s.anchor_pick then Slots.cancel(p,s) end
 end
 local function shown(p,s)
@@ -533,17 +533,10 @@ handle_click=function(e)
     elseif a=='placement_pick' then placement.pick(p,s,t.index);ui.refresh_rows(p,s)
     elseif a=='placement_close' then placement.close(p,s);ui.refresh_rows(p,s)
     elseif a=='placement_confirm' then if placement.confirm(p,s) then refresh(p,s) end
-    elseif a=='remove' then
-      local old=p.gui.screen.fabric_remove_confirm;if old then old.destroy() end
-      local panel=p.gui.screen.add{type='frame',name='fabric_remove_confirm',direction='vertical'}
-      components.titlebar(panel,{title='Remove Template?',close_tags={action='remove_cancel'}})
-      for _,ref in ipairs(s.items) do if ref.id==t.id then panel.add{type='label',caption='Remove '..ref.name..' from this instance?'} end end
-      local buttons=panel.add{type='flow'}
-      buttons.add{type='button',caption='Cancel',tags={action='remove_cancel'}}
-      buttons.add{type='button',caption='Remove',tags={action='remove_confirm',id=t.id}};panel.auto_center=true;components.beside(p,panel,360)
-    elseif a=='remove_cancel' then local panel=p.gui.screen.fabric_remove_confirm;if panel then panel.destroy() end
+    elseif a=='remove' then s.remove_ask={id=t.id,workspace=s.workspace};ui.refresh_rows(p,s)
+    elseif a=='remove_cancel' then s.remove_ask=nil;ui.refresh_rows(p,s)
     elseif a=='remove_confirm' then
-      if storage.fabric_job then storage.fabric_job.close_panels.fabric_remove_confirm=true end
+      s.remove_ask=nil
       s.pending_order=nil;s.drag=nil
       R.remove_reference(p,s,t.id);sync(p,s);ui.refresh_rows(p,s)
     elseif a=='tuning' then ui.show_tuning(p,s)
