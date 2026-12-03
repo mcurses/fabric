@@ -337,7 +337,10 @@ function M.refresh_summary(player,state)
     root.editing_subject.template_name.tooltip=subject
     root.editing_subject.template_name.caption=subject
     local review=player.gui.screen[M.root.."_review"]
-    if review then review.review_changes.enabled=count>0 end
+    if review then
+      review.review_changes.enabled=count>0
+      review.review_changes.tooltip=count>0 and "" or "Nothing to review: this template equals what is stored."
+    end
     root.editing_subject.pending_count.caption=(count>0 and "[color=1,0.72,0.3]•[/color]  " or "")..count.." pending "..(count==1 and "change" or "changes")
   end
 end

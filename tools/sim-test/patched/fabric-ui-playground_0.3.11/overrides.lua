@@ -53,7 +53,11 @@ function M.changes(t,force)
   t.review_cache=changes
   return changes
 end
-function M.pending_count(template) return #(template.review_cache or {}) end
+-- A re-render drops the cached list; the count is then computed afresh, never read as 0 from a missing list.
+function M.pending_count(template)
+  if not template.review_cache and template.area and template.area.built then M.changes(template) end
+  return #(template.review_cache or {})
+end
 function M.close(player,state)
   local panel=player.gui.screen[M.panel_name];if panel then panel.destroy() end
   state.override_selected=nil;state.review_slot=nil;state.editing_id=nil;state.reviewing_parent=nil;state.review_changes=nil
