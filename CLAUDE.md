@@ -113,6 +113,14 @@ lists them).
 - One preview ghost per spot, shared by everything that draws previews (underlay, row hover, slot preview): draw
   with `G.show`, remove with `G.clear`, never destroy a preview ghost directly. Two drawers each placing their own
   set left only signals and stations after one of them cleared: Max's "nur solange ich über den Button hover" bug.
+- Where two references want the same ground, the player chooses on the map which piece is built: the refused piece
+  is a ghost, the cursor stays on it, and a left click with an empty hand keeps it (`fabric-keep-piece`); the other
+  piece becomes the ghost. Clicking back undoes the choice without a trace. The choice is an edit on the reference
+  rows (`wins`, stored by Stitch, undone by Discard), and the World leaves out exactly the pieces that lost
+  (`drop`), so the editor and the World agree. The loser is placed last, so the winner's own rails stand first
+  (a signal needs its rail). The panel lists the spots with "Go there". *"I want to choose the piece that wins"*,
+  *"ich will es auswählen können, nicht Rails over win uh over Signals"*, *"I want to choose the piece on the map
+  … I click the rail and say keep this one"* (Max, 2026-12-03)
 - A built reference is placed in an order that lets its parts fit: its rails first, then the rest, and what was
   refused gets a second look once the base grid stands (`settle_blocked`). Checking everything before anything was
   built refused every signal and station.
