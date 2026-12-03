@@ -157,6 +157,11 @@ lists them).
   slot that holds a substation ("it has a connection outside this change"). The game cannot tell that wire from one
   pulled by hand, so both go, as when the player mines the pole himself; a red or green circuit wire to something
   outside the change still stops the removal, with "Leave it there". (Max, 2026-12-02: *"yes fix it"*)
+- What cannot be built has the same way on: "Leave it out" beside Retry on every stop of a build. The object is
+  left out like any part without room, listed with a map link, and tried again with the next Stitch. A rail that
+  another track crosses is refused for other rails and signals, which lie on the rail layer, not the object
+  layer; the search for what is in the way missed them, and the stop offered only Retry. *"stuck again in latest
+  save"* (Max, 2026-12-03)
 - Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
   It keeps only what holds something, and the stop names that object and what it holds.
 - Instant build on wild land removes nature and enemies by itself (trees, rocks, cliffs, nests, worms, biters),
@@ -254,6 +259,8 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - The game removes a ghost, also one of another force, when an object is built on its spot. A script can create
   a ghost over a standing object.
 - A rail over a belt: `can_place_entity` says no with `build_check_type=manual`, yes with the default.
+- Rail signals collide only on the rail layer, rails on rail and object. Two tracks that cross block each other
+  without any object on the object layer: a cause search that looks only there finds nothing.
 - A ghost's `bounding_box` (with its orientation) finds exactly the tiles a rail of any shape collides on. For a
   signal or a stop `can_place_entity` fails on many more tiles (their rail is missing), so the box decides what
   is marked.

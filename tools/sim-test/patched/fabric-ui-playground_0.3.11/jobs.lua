@@ -242,6 +242,10 @@ function M.tick(dispatch,complete,rejected)
           if kept then
             buttons.add{type='button',caption='Leave it there',tags={action='job_leave'},
               tooltip='Go on without removing '..kept..' (and whatever else of this step cannot be removed). It stays in the World as it is; everything else is still done.'}
+          elseif job.error:find('Fabric could not place',1,true) or job.error:find('Fabric could not build',1,true) then
+            -- The same way on for what cannot be built: it is left out, listed with its spot, tried again later.
+            buttons.add{type='button',caption='Leave it out',tags={action='job_leave'},
+              tooltip='Go on without building what does not fit. Nothing is removed for it; it is listed with a map link and tried again with the next Stitch.'}
           end
         end
       end

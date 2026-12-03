@@ -277,6 +277,18 @@ local function in_the_way(surface, force, entity, center, ignore)
       if prototypes.entity[ghost and actual.ghost_name or actual.name].collision_mask.layers.object
         and not (rail and kind:find('rail', 1, true)) then note(actual) end
     end
+    -- A rail is also refused by the rails and signals of another track crossing its ground. They lie on the rail
+    -- layer, not the object layer, and were never named: a Bay spine diagonal over the World's straight track
+    -- stopped the whole Stitch with only Retry (Max, 2026-12-03: "stuck again in latest save").
+    if rail and not proto.type:find('signal', 1, true) and not found[1] then
+      for _, actual in ipairs(surface.find_entities_filtered{area = {{at.x - w + 2, at.y - h + 2}, {at.x + w - 2, at.y + h - 2}}}) do
+        local ghost = actual.type == 'entity-ghost'
+        local kind = ghost and actual.ghost_type or actual.type
+        if (kind:find('rail', 1, true) or kind == 'train-stop')
+          and not (actual.name == entity.name and actual.position.x == at.x and actual.position.y == at.y) then note(actual) end
+      end
+      if not found[1] then found[1] = 'another track' end
+    end
   end
   return found[1] and table.concat(found, ', ') or nil
 end
@@ -392,7 +404,17 @@ function M.place(surface, force, part, receipts, deferred_rails)
         local id = key(entity, part.center)
         if not skip[id] and not stands(entity, id) then
           local cause = in_the_way(surface, force, entity, part.center)
-          if cause and leave_out(part, id, entity, cause .. ' is in the way') then
+          local job = storage.fabric_job
+          if not cause and job.leave_at == job.index and not surface.can_place_entity{name = entity.name,
+            position = {x = entity.position.x + part.center.x, y = entity.position.y + part.center.y},
+            direction = entity.direction, force = force, build_check_type = defines.build_check_type.manual}
+            and not prototypes.entity[entity.name].type:find('signal', 1, true)
+            and prototypes.entity[entity.name].type ~= 'train-stop' then
+            cause = 'the game refuses it here'
+          elseif cause then
+            cause = cause .. ' is in the way'
+          end
+          if cause and leave_out(part, id, entity, cause) then
             skip[id], found = true, true
             local ghost = receipts[id]
             if ghost and ghost.valid and ghost.type == 'entity-ghost' then ghost.destroy() end
@@ -444,6 +466,18 @@ function M.place(surface, force, part, receipts, deferred_rails)
     elseif (not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost'))
       and next(skip) and leave_out(part, id, entity, 'it needs an object that was left out here') then
       -- A signal whose rail was left out, a part the game refuses without its neighbour.
+      skip[id] = true
+      if placed and placed.valid and placed.type == 'entity-ghost' then placed.destroy() end
+      receipts[id] = nil
+    elseif (not receipts[id] or not placed or not placed.valid or (not allow_ghost and placed.type == 'entity-ghost'))
+      and storage.fabric_job and storage.fabric_job.leave_at == storage.fabric_job.index
+      and leave_out(part, id, entity, (function()
+        local cause = in_the_way(surface, force, entity, part.center)
+        return cause and (cause .. ' is in the way') or 'the game refuses it here'
+      end)()) then
+      -- "Leave it out" on the panel of stopped work: what still cannot be built is left out like any part without
+      -- room, listed with its spot, and tried again with the next Stitch. Retry alone was no way on when nothing
+      -- the player could clear was found (Max, 2026-12-03: "stuck again in latest save").
       skip[id] = true
       if placed and placed.valid and placed.type == 'entity-ghost' then placed.destroy() end
       receipts[id] = nil
