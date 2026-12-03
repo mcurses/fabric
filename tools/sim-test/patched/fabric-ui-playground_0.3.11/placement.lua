@@ -468,7 +468,9 @@ function M.confirm(player,state)
     draft.cursor=M.tool
     draft.free=true
     panel.visible=false
-    player.print("Click to place the template. Rotate and flip like a blueprint; Q cancels.")
+    -- Mirroring is promised only where it is allowed: a template with rail signals or train stops turns only.
+    player.print(draft.rotation_only and "Click to place the template. R rotates it; it cannot be mirrored ("
+      ..(mirror_reason:gsub('%.$','')).."). Q cancels." or "Click to place the template. R rotates it, F and G mirror it; Q cancels.")
     return false
   end
   local preset=draft.template.position_presets[index]

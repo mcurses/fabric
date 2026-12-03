@@ -309,6 +309,14 @@ handle_click=function(e)
     draft.build=e.command.build
     for _,entity in ipairs(draft.built or {}) do if entity.valid then entity.destroy() end end
     if draft.parent and draft.before then R.render_editor(player,draft.parent,draft.before) end
+    -- A mirrored paste of a template that may only turn is refused without ending the placement: the template
+    -- stays in the cursor and the player places it again. (A refusal that closed it lost the whole placement.)
+    local allowed,reason=placement.check_transform(draft.template.id,draft.build)
+    if not allowed and draft.free then
+      draft.build=nil;draft.queued=nil;draft.built=nil;draft.before=nil
+      player.print('[Fabric] Not placed: '..reason..' Press F or G to undo the mirroring and click again; Q cancels.')
+      return
+    end
     player.clear_cursor()
     placement.finish(player,s,draft.build.position)
     return
