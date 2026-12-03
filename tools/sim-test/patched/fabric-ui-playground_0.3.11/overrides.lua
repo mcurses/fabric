@@ -48,7 +48,7 @@ function M.changes(t,force)
     changes=D.compare(t.snapshot,current)
   end
   local ref_change=#t.children~=#t.committed_refs
-  for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) then ref_change=true end end
+  for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) or R.wins_signature(old)~=R.wins_signature(r) then ref_change=true end end
   if ref_change then changes[#changes+1]={kind='References',reference=true} end
   t.review_cache=changes
   return changes

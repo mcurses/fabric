@@ -148,6 +148,48 @@ local function belongs_to(player,state)
   end
   return nil
 end
+-- Where two references of the open template want the same ground, one row per spot: "Go there" and the two
+-- pieces. The one that is built is pressed in; a click on the other builds it instead. This is an edit, stored by
+-- Stitch. *"I want to choose the piece that wins"*, *"ich will es auswählen können"* (Max, 2026-12-03)
+local MAX_OVERLAP_ROWS=6
+local function overlap_rows(panel,template)
+  local area=template and template.area
+  local list=area and area.overlaps or {}
+  local rev=template and (template.id..':'..(area and area.overlap_rev or 0)) or ''
+  if panel.overlaps and panel.overlaps.tags.rev==rev then return end
+  if panel.overlaps then panel.overlaps.destroy() end
+  local box=panel.add{type='flow',name='overlaps',direction='vertical',tags={rev=rev}}
+  box.style.vertical_spacing=4
+  box.visible=list[1]~=nil
+  if not list[1] then return end
+  local names,seen={},{}
+  for _,ref in ipairs(template.children) do seen[ref.name or '']=(seen[ref.name or ''] or 0)+1 end
+  for i,ref in ipairs(template.children) do
+    names[ref.id]=(ref.name or 'Reference')..((seen[ref.name or ''] or 0)>1 and (' ('..i..')') or '')
+  end
+  local function piece(name,ref) return {'',prototypes.entity[name] and prototypes.entity[name].localised_name or name,' of ',names[ref] or 'a reference'} end
+  local head=box.add{type='label',caption='[color=1,0.72,0.3]'..#list..(#list==1 and ' place where two references want' or ' places where two references want')
+    ..' the same ground. The refused piece is a ghost: click it on the map to keep it instead. Here: pressed in is the piece that is built.[/color]'}
+  head.style.single_line=false;head.style.maximal_width=220
+  for i,o in ipairs(list) do
+    if i>MAX_OVERLAP_ROWS then
+      local more=box.add{type='label',caption='… and '..(#list-MAX_OVERLAP_ROWS)..' more: the ghosts on the map'};more.style.maximal_width=220
+      break
+    end
+    local line=box.add{type='flow',direction='horizontal'};line.style.horizontal_spacing=4;line.style.vertical_align='center'
+    line.add{type='sprite-button',sprite='utility/gps_map_icon',style='tool_button',tags={action='overlap_goto',index=i},
+      tooltip='Go there: show this spot'}.style.size=28
+    local other=o.against[1]
+    local refused=line.add{type='button',caption='[img=entity/'..o.name..'] '..(names[o.ref] or ''),tags={action='overlap_win',index=i,side='blocked'},
+      tooltip={'',piece(o.name,o.ref),' is not built here (ghost). Click to build it instead of ',piece(other.name,other.ref),
+        #o.against>1 and (' and '..(#o.against-1)..' more') or '','.'}}
+    refused.style.width=92;refused.style.height=28;refused.style.horizontal_align='left';refused.style.left_padding=4;refused.style.right_padding=0
+    local built=line.add{type='button',caption='[img=entity/'..other.name..'] '..(names[other.ref] or ''),toggled=true,enabled=false,
+      tags={action='overlap_win',index=i,side='standing'},
+      tooltip={'',piece(other.name,other.ref),' is built here. To build the other piece, click it.'}}
+    built.style.width=92;built.style.height=28;built.style.horizontal_align='left';built.style.left_padding=4;built.style.right_padding=0
+  end
+end
 function M.instance_status(player,state)
   sync_build_mode(player)
   local panel=player.gui.screen.fabric_instance_status
@@ -199,6 +241,7 @@ function M.instance_status(player,state)
   local count=template and template.area and template.area.conflict_count or 0
   panel.conflicts.visible=count>0
   panel.conflicts.caption='[color=1,0.35,0.3]'..count..(count==1 and ' object overlaps' or ' objects overlap')..' a reference or preview (marked red); nothing of this template was changed[/color]'
+  overlap_rows(panel,template)
   local ok,err=pcall(components.meta_tabs,player,state,runtime.template) -- never stops the game
   if not ok and state.tabs_error~=err then state.tabs_error=err;log('[Fabric] open templates: '..tostring(err)) end
   -- Left of the game's right-hand column (research, shortcuts, minimap), at the top. Below the minimap is where the

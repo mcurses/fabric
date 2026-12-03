@@ -125,7 +125,13 @@ function M.layers(id,seen,assignments)
   for _,ref in ipairs(t.committed_refs) do
     if not ref.preview_only then
     for _,layer in ipairs(M.layers(ref.template_id,seen,ref.slot_assignments)) do
-      out[#out+1]={snapshot=S.transform(layer.snapshot,ref),reference=ref.id}
+      local snap=S.transform(layer.snapshot,ref)
+      -- What lost where two references overlap, as the player chose in the editor (ref.drop, M.choose_overlap).
+      if ref.drop and next(ref.drop) then
+        local kept={};for _,e in ipairs(snap.entities or {}) do if not ref.drop[M.overlap_key(e)] then kept[#kept+1]=e end end
+        snap.entities=kept
+      end
+      out[#out+1]={snapshot=snap,reference=ref.id}
     end
     end
   end
@@ -221,10 +227,11 @@ local function ref_signature(refs)
   for _,ref in ipairs(refs or {}) do
     out[#out+1]={id=ref.id,template_id=ref.template_id,x=ref.x or 0,y=ref.y or 0,direction=ref.direction or 0,
       flip_horizontal=ref.flip_horizontal or false,flip_vertical=ref.flip_vertical or false,
-      preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {}}
+      preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {},wins=ref.wins or {}}
   end
   return stable(out)
 end
+function M.wins_signature(ref) return stable(ref.wins or {}) end
 function M.dirty(t)
   if t.draft_dirty or ref_signature(t.children)~=ref_signature(t.committed_refs) then return true end
   return false
@@ -326,6 +333,113 @@ local function settle_blocked(player,t)
   end
   area.blocked,area.blocked_ref=left,left_ref
 end
+-- Where an object of one reference is refused by an object of another, both want the same ground and the player
+-- chooses which piece is built (M.choose_overlap). Each such spot is one row on the panel (area.overlaps). What
+-- lost against a chosen piece is recorded on its reference (ref.drop), so the World leaves out exactly what the
+-- editor leaves out (M.layers). A reference that is not built here keeps what it had: display is no edit.
+local function collect_overlaps(t)
+  local area=t.area;local sf=M.store().collection_surface;local c=area.center
+  local refs={};for _,ref in ipairs(t.children) do refs[ref.id]=ref end
+  local overlaps,drops={},{}
+  -- Whose object stands where, from the groups the render keeps (also for an area rendered by an older version).
+  local owner={}
+  for id,group in pairs(area.groups or {}) do for _,e in ipairs(group.entities or {}) do
+    if e.valid and e.type~='entity-ghost' then owner[S.entity_key(e)]=id end
+  end end
+  for i,b in ipairs(area.blocked or {}) do
+    local rb=refs[area.blocked_ref and area.blocked_ref[i]]
+    -- A ghost's box (with its orientation) covers exactly the ground a rail of any shape needs.
+    local probe=rb and sf.create_entity{name='entity-ghost',inner_name=b.name,position={x=b.position.x+c.x,y=b.position.y+c.y},
+      direction=b.direction or defines.direction.north,force='player'}
+    if probe then
+      local against,seen,lost={},{},false
+      for _,o in ipairs(sf.find_entities_filtered{area=probe.bounding_box}) do
+        local id=o.valid and o.type~='entity-ghost' and owner[S.entity_key(o)]
+        if id and id~=rb.id and refs[id] then
+          local k=M.overlap_key{name=o.name,position={x=o.position.x-c.x,y=o.position.y-c.y}}
+          if not seen[id..k] then
+            seen[id..k]=true;against[#against+1]={ref=id,key=k,name=o.name}
+            if (refs[id].wins or {})[k] then lost=true end
+          end
+        end
+      end
+      probe.destroy()
+      -- The row names the piece that was chosen over this one, if any: it is why this one is refused.
+      local first={};local rest={}
+      for _,a in ipairs(against) do if (refs[a.ref].wins or {})[a.key] then first[#first+1]=a else rest[#rest+1]=a end end
+      for _,a in ipairs(rest) do first[#first+1]=a end;against=first
+      if against[1] then
+        overlaps[#overlaps+1]={ref=rb.id,key=M.overlap_key(b),name=b.name,position=S.copy(b.position),against=against}
+        if lost then drops[rb.id]=drops[rb.id] or {};drops[rb.id][M.overlap_key(b)]=true end
+      end
+    end
+  end
+  -- Rows keep their place when a choice flips which side is refused: ordered by spot, not by who was refused.
+  -- Rows keep their place when a choice flips which side is refused: a row takes the place of the row before that
+  -- held one of its pieces; new spots follow, ordered by their pieces.
+  local before={}
+  for i,o in ipairs(area.overlaps or {}) do
+    before[o.ref..'/'..o.key]=before[o.ref..'/'..o.key] or i
+    for _,a in ipairs(o.against) do before[a.ref..'/'..a.key]=before[a.ref..'/'..a.key] or i end
+  end
+  local function place(o)
+    local best=before[o.ref..'/'..o.key]
+    for _,a in ipairs(o.against) do local i=before[a.ref..'/'..a.key];if i and (not best or i<best) then best=i end end
+    return best or math.huge
+  end
+  local function spot(o) local k=o.against[1].key;return o.key<k and o.key..'|'..k or k..'|'..o.key end
+  for _,o in ipairs(overlaps) do o.place,o.spot=place(o),spot(o) end
+  table.sort(overlaps,function(a,b) if a.place~=b.place then return a.place<b.place end return a.spot<b.spot end)
+  area.overlaps=overlaps;area.overlap_rev=(area.overlap_rev or 0)+1
+  for _,ref in ipairs(t.children) do
+    if ref.wins and next(ref.wins) and M.reference_display(t,ref)~='built' then return end
+  end
+  for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='built' then ref.drop=drops[ref.id] end end
+end
+-- An object of a reference, named the same way in the editor, in ref.wins and ref.drop, and in the World.
+function M.overlap_key(e) return e.name..'@'..e.position.x..','..e.position.y end
+-- The player picks which piece is built where two references overlap: 'blocked' builds the refused piece and
+-- refuses what stood there; 'standing' the other way round. It is an edit: Stitch stores it with the references,
+-- Discard and choosing the other piece undo it.
+-- The overlap row of a refused piece's ghost on the map, so the player can choose it where he sees it.
+function M.overlap_at(t,entity)
+  local area=t and t.area
+  if not (area and area.overlaps and entity and entity.valid and entity.type=='entity-ghost'
+    and entity.force.name=='Fabric Preview' and entity.surface==M.store().collection_surface) then return nil end
+  local x,y=entity.position.x-area.center.x,entity.position.y-area.center.y
+  for i,o in ipairs(area.overlaps) do
+    if o.name==entity.ghost_name and o.position.x==x and o.position.y==y then return i end
+  end
+end
+function M.choose_overlap(player,t,index,side)
+  local area=t.area;local o=area and (area.overlaps or {})[index];if not o then return end
+  local refs={};for _,ref in ipairs(t.children) do refs[ref.id]=ref end
+  -- The winner goes into its reference's wins (stored, an edit), the loser into its drop (what the World leaves out).
+  local function set(id,key,on)
+    local ref=refs[id];if not ref then return end
+    ref.wins=ref.wins or {};ref.wins[key]=on or nil
+    if not next(ref.wins) then ref.wins=nil end
+    ref.drop=ref.drop or {};ref.drop[key]=(not on) or nil
+    if not next(ref.drop) then ref.drop=nil end
+  end
+  -- Choosing back what stood before the choice takes the choice back: nothing is left over, as if never made.
+  local undone=false
+  if side=='blocked' and ((refs[o.ref] or {}).drop or {})[o.key] then
+    for _,a in ipairs(o.against) do if ((refs[a.ref] or {}).wins or {})[a.key] then undone=true end end
+  end
+  if undone then
+    local function clear(id,key) local ref=refs[id];if not ref then return end
+      if ref.wins then ref.wins[key]=nil;if not next(ref.wins) then ref.wins=nil end end
+      if ref.drop then ref.drop[key]=nil;if not next(ref.drop) then ref.drop=nil end end
+    end
+    clear(o.ref,o.key);for _,a in ipairs(o.against) do clear(a.ref,a.key) end
+  else
+    set(o.ref,o.key,side=='blocked')
+    for _,a in ipairs(o.against) do set(a.ref,a.key,side~='blocked') end
+  end
+  t.review_cache=nil
+  M.render_editor(player,t,M.capture(t))
+end
 function M.underlay(player,t,previews)
   local area=t.area;if not area then return end
   clear_underlay(area)
@@ -333,6 +447,7 @@ function M.underlay(player,t,previews)
     if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
   end
   if area.built and area.origin_entities and area.blocked and area.blocked[1] then settle_blocked(player,t) end
+  if area.built then collect_overlaps(t) end
   -- What is shown is remembered beside the ghosts (area.wanted): the game removes a ghost when the player builds on
   -- its spot, and exactly those spots are the conflicts. M.preview_conflicts puts such ghosts back.
   area.wanted={}
@@ -434,38 +549,50 @@ function M.render_editor(player,t,own)
     if aside.wires[1] then draw.wires=draw.wires or {};for _,w in ipairs(aside.wires) do draw.wires[#draw.wires+1]={w[1]+top,w[2],w[3]+top,w[4]} end end
   end
   S.place(sf,player.force,draw,area.center)
+  -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
+  -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
+  -- Rails go first, of all its layers: a signal or a train stop only fits once its rail stands, and the rail
+  -- may come from another layer. Checking everything before anything was built refused every signal and station.
+  -- Where two references want the same ground, the player chooses which piece is built (ref.wins, see
+  -- M.choose_overlap): the chosen pieces of every reference are placed before all other reference objects, so
+  -- what collides with them is refused instead. (Max, 2026-12-03: "I want to choose the piece that wins.")
+  local function is_rail(e)
+    local proto=prototypes.entity[e.name];local kind=proto and proto.type or ''
+    return kind:find('rail',1,true)~=nil and not kind:find('signal',1,true)
+  end
+  local entries={}
   for _,ref in ipairs(t.children) do
     prepare_ref(ref);local group={name=ref.name,icon=ref.icon,entities={}}
-    -- A reference never changes the template it is shown in. Its objects that do not fit beside what already
-    -- stands there are not built; they stay ghosts (area.blocked, drawn by M.underlay) and the overlap is marked.
-    -- Rails go first, of all its layers: a signal or a train stop only fits once its rail stands, and the rail
-    -- may come from another layer. Checking everything before anything was built refused every signal and station.
     local snaps={}
     for i,layer in ipairs(M.reference_display(t,ref)~='built' and {} or M.layers(ref.template_id,nil,ref.slot_assignments)) do
       snaps[i]=S.transform(layer.snapshot,ref)
     end
-    local function is_rail(e)
-      local proto=prototypes.entity[e.name];local kind=proto and proto.type or ''
-      return kind:find('rail',1,true)~=nil and not kind:find('signal',1,true)
-    end
-    for pass=1,2 do for _,snap in ipairs(snaps) do
-      local part=S.copy(snap);local kept={}
-      for _,e in ipairs(part.entities or {}) do if is_rail(e)==(pass==1) then
-        local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
-        -- The same object already stands on the spot (the template has its own copy): nothing to build and no
-        -- conflict. Pasting over it would hand the template's own object to the reference (the game allows
-        -- building an inserter over an identical one), and the next Stitch would delete it from the template.
-        local same=sf.find_entity(e.name,p)
-        if same and same.direction==(e.direction or 0) then -- stays the template's own
-        elseif fits_beside(sf,player.force,e,p) then kept[#kept+1]=e
-        else area.blocked[#area.blocked+1]=S.copy(e);area.blocked_ref[#area.blocked]=ref.id end
-      end end
-      part.entities=kept
-      if kept[1] then for _,e in ipairs(S.place(sf,player.force,part,area.center)) do
-        group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
-      end end
-    end end
+    entries[#entries+1]={ref=ref,snaps=snaps,group=group}
     area.groups[ref.id]=group
+  end
+  -- What lost against a chosen piece (ref.drop) comes last: the chosen piece and what it stands on (a signal's own
+  -- rail) are built first, the loser is refused and stays a ghost, so the choice can be switched back.
+  for _,step in ipairs({{false,true},{false,false},{true,true},{true,false}}) do
+    for _,entry in ipairs(entries) do
+      local ref,group,drop=entry.ref,entry.group,entry.ref.drop or {}
+      for _,snap in ipairs(entry.snaps) do
+        local part=S.copy(snap);local kept={}
+        for _,e in ipairs(part.entities or {}) do if (drop[M.overlap_key(e)]==true)==step[1] and is_rail(e)==step[2] then
+          local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+          -- The same object already stands on the spot (the template has its own copy): nothing to build and no
+          -- conflict. Pasting over it would hand the template's own object to the reference (the game allows
+          -- building an inserter over an identical one), and the next Stitch would delete it from the template.
+          local same=sf.find_entity(e.name,p)
+          if same and same.direction==(e.direction or 0) then -- stays the template's own
+          elseif fits_beside(sf,player.force,e,p) then kept[#kept+1]=e
+          else area.blocked[#area.blocked+1]=S.copy(e);area.blocked_ref[#area.blocked]=ref.id end
+        end end
+        part.entities=kept
+        if kept[1] then for _,e in ipairs(S.place(sf,player.force,part,area.center)) do
+          group.entities[#group.entities+1]=e;area.excluded[S.entity_key(e)]=true
+        end end
+      end
+    end
   end
   area.built=true;area.render_rev=RENDER_REV
   -- Normalize the original snapshot through the engine once for stable comparison.

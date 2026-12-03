@@ -28,6 +28,8 @@ data:extend({
   {type="custom-input", name="fabric-placement-right", key_sequence="RIGHT", consuming="none"},
   {type="custom-input", name="fabric-placement-up", key_sequence="UP", consuming="none"},
   {type="custom-input", name="fabric-placement-down", key_sequence="DOWN", consuming="none"},
+  -- A left click on a refused piece's ghost, where two references want the same ground: keep that piece.
+  {type="custom-input", name="fabric-keep-piece", key_sequence="", linked_game_control="open-gui", consuming="none"},
 })
 
 data:extend({{type='sprite',name='fabric-ui-map-white',filename='__fabric-ui-playground__/graphics/map-white.png',width=64,height=64,scale=.5,flags={'gui-icon'}}})

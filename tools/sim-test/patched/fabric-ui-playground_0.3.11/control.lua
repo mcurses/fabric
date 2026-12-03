@@ -268,6 +268,19 @@ for key,d in pairs{left={-1,0},right={1,0},up={0,-1},down={0,1}} do
     if p and participates(p) and not storage.fabric_job then safe(p,function() placement.nudge(p,state(p),d[1],d[2]) end) end
   end)
 end
+events.on_event('fabric-keep-piece',function(e)
+  local p=game.get_player(e.player_index)
+  if not (p and participates(p)) or storage.fabric_job then return end
+  if p.cursor_stack and p.cursor_stack.valid_for_read or p.cursor_ghost then return end
+  local s=state(p);local template=s.workspace=='collection' and s.parent_template
+  local ghost=p.selected;local index=template and R.overlap_at(template,ghost)
+  if not (template and index and ghost) then return end
+  local text='Kept: [entity='..ghost.ghost_name..']'
+  safe(p,function()
+    R.choose_overlap(p,template,index,'blocked');review.changes(template,true);refresh(p,s)
+    p.create_local_flying_text{text=text,create_at_cursor=true}
+  end)
+end)
 events.on_event('fabric-ui-screenshot',function(e) local p=game.get_player(e.player_index);game.take_screenshot{player=p,show_gui=true,path='fabric-ui/'..game.tick..'.png'} end)
 handle_click=function(e)
   if job_button and job_button(e) then return end
@@ -471,6 +484,13 @@ handle_click=function(e)
         local source=s.review_slot and ref.slot_assignments and ref.slot_assignments[s.review_slot] or ref.template_id;review.close(p,s);W.focus_template(p,s,source);ui.build(p,s);break
       end end
     elseif a=='rebuild_instance' then R.rebuild_world(p);refresh(p,s)
+    elseif a=='overlap_win' then
+      local template=s.workspace=='collection' and s.parent_template
+      if template then R.choose_overlap(p,template,t.index,t.side);review.changes(template,true);refresh(p,s) end
+    elseif a=='overlap_goto' then
+      local template=s.parent_template;local area=s.workspace=='collection' and template and template.area
+      local o=area and (area.overlaps or {})[t.index]
+      if area and o then world.focus_position(p,R.store().collection_surface,{x=area.center.x+o.position.x,y=area.center.y+o.position.y}) end
     elseif a=='neighbor_goto' then
       review.neighbor_go_to(p,s,t.index)
     elseif a=='apply_order' then
@@ -744,6 +764,10 @@ events.on_event(defines.events.on_selected_entity_changed,function(e)
   local p=game.get_player(e.player_index)
   local ghost=p and p.selected
   if not (ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.force.name=='Fabric Preview') then return end
+  -- A piece refused where two references overlap stays selected: a click on it keeps it (fabric-keep-piece).
+  -- "I want to choose the piece on the map … I click the rail and say keep this one." (Max, 2026-12-03)
+  local s=p and storage.players and storage.players[p.index]
+  if s and s.workspace=='collection' and R.overlap_at(s.parent_template,ghost) then return end
   local best
   for _,o in pairs(ghost.surface.find_entities_filtered{position=ghost.position,force=p--[[@as LuaPlayer]].force}) do
     if o.valid and o.type~='entity-ghost' and o.prototype.selectable_in_game and o.name~='fabric-editor-power' then
