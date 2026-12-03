@@ -142,6 +142,9 @@ lists them).
 - No new pop-up when the button or the window itself can show the state (the anchor button reads "Click an object…"
   while a click is awaited). *"an der Stelle hätte es überhaupt kein Pop-up gebraucht"* (Max, 2026-11-29)
 - A pop-up that is needed opens beside the Edit window (`components.beside`), never detached in a screen corner.
+  It opens beside the pop-ups already open there too, never on top of one: the Reference dialog, its template
+  picker and its position picker all opened at the same spot. (Max, 2026-12-03: *"yes build 1–4 and fix those
+  five"*)
 - Removing a reference asks in its own row (Remove / Cancel), in the words of where it stands: in the Library
   "Remove from Bay spine?", a pending edit that Discard undoes; in the World "Remove from this instance?". The
   pop-up it replaced said "this instance" inside a template. (Max, 2026-12-03: *"yes build 1–4 and fix those five"*)
