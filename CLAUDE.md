@@ -88,6 +88,11 @@ lists them).
   where R rotates it. Only where nothing is built at once (robots, an attached save) is a spot selected instead,
   with the rotation from the dialog. *"Jetzt habe ich den Ghost immer noch an der Stelle … Hab aber kein Preview,
   wo ich es eigentlich gerade hinplace."* (Max, 2026-12-02)
+- Placing a reference freely never costs the template an object. The game pastes the cursor's template before
+  Fabric sees it, and a shift-build replaces what is in the way; the template's own objects are therefore the
+  ones captured before that paste (`placement.before`), and what of the reference does not fit stays a ghost.
+  Captured after it, Bay spine lost two substations, three signals and a rail to a turned Refuel. (Max, 2026-12-03:
+  *"yes build 1–4 and fix those five"*; `sim.py checks` places Refuel freely, turned, as a shift-build.)
 - A reference lands exactly where its preview stood, at every rotation and on every tile. The cursor snaps the
   template to the 2-tile grid; the stored spot must be the snapped one, not the cursor's. Taken from the cursor,
   every click on an odd tile stored it one tile off. A fixed position can be moved by an offset beside the rotation
