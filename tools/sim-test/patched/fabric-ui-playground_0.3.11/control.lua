@@ -616,8 +616,18 @@ events.on_event(defines.events.on_gui_selection_state_changed,function(e)
   end)
 end)
 events.on_event(defines.events.on_gui_text_changed,function(e)
-  if not e.element.valid or storage.fabric_job or (not test_profile and e.element.get_mod()~=script.mod_name) then return end
+  if not e.element.valid or (not test_profile and e.element.get_mod()~=script.mod_name) then return end
   local action=e.element.tags.action
+  if action=='blueprint_label_typed' then
+    local button=e.element.parent and e.element.parent.bind_blueprint
+    if button and button.valid then
+      local typed=e.element.text:match('%S')~=nil
+      button.enabled=typed
+      button.tooltip=typed and review.BIND_READY or review.BIND_EMPTY
+    end
+    return
+  end
+  if storage.fabric_job then return end
   if action~='placement_search' and action~='placement_edit_preview' then return end
   local p=game.get_player(e.player_index)
   if not p or not participates(p) then return end

@@ -176,14 +176,19 @@ function M.show(player,state,id)
     if source.library_binding then
       record_controls.add{type='button',caption='Refresh from Game blueprint',tags={action='edit_refresh_blueprint',id=source.id}}
     else
-      local label=record_controls.add{type='textfield',name='blueprint_label',tooltip='Enter the exact label of an existing blueprint in the Game library'}
+      local label=record_controls.add{type='textfield',name='blueprint_label',tags={action='blueprint_label_typed'},
+        tooltip='Enter the exact label of an existing blueprint in the Game library'}
       label.style.width=170
-      record_controls.add{type='button',caption='Bind Game blueprint',tags={action='edit_bind_blueprint',id=source.id}}
+      -- Greyed out until a label is typed: enabled with an empty field, it could only refuse.
+      record_controls.add{type='button',name='bind_blueprint',caption='Bind Game blueprint',enabled=false,
+        tooltip=M.BIND_EMPTY,tags={action='edit_bind_blueprint',id=source.id}}
     end
   end
   panel.bring_to_front()
   M.preview(player,state,id)
 end
+M.BIND_EMPTY='Type the label of a blueprint in the Game library first.'
+M.BIND_READY='Bind this template to the Game blueprint with this label.'
 -- True when the action would rewrite the map directly, which robot mode never does.
 function M.blocked_in_robot_mode(state,id)
   local source,editing=source_for(state,id)
