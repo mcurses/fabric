@@ -121,7 +121,9 @@ remote.add_interface('fabric-sim', {
     local out = {
       tick = game.tick, build_mode = seen.build_mode, job = seen.job, selected_template = seen.selected,
       review_count = seen.review_count, preview_count = seen.preview_count, progress_panel = seen.progress_panel,
-      player = {surface = player.surface.name, controller = player.controller_type, opened = player.opened_gui_type},
+      player = {surface = player.surface.name, controller = player.controller_type, opened = player.opened_gui_type,
+        -- Where the view is: "Go there" moves it, and the fuzz must see that as a change.
+        at = {x = math.floor(player.position.x), y = math.floor(player.position.y)}},
       templates = {}, instances = {}, surfaces = {},
     }
     for _, t in ipairs(seen.catalog) do
