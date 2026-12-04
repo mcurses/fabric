@@ -621,9 +621,24 @@ function M.render_editor(player,t,own)
   end
   if player.surface==sf and S.inside(player.position,area.edit_bounds) then M.underlay(player,t) else clear_underlay(area) end
 end
+-- Whether every object of the stored template stands in its editor area as the template's own. An area that
+-- misses some while it holds no edit shows them as "Deleted" (Science Exporter: 39 in Max's save of 2026-12-03),
+-- and a Stitch would delete them from the template.
+function M.area_misses_own(t)
+  local area=t.area;local sf=M.store().collection_surface
+  for _,e in ipairs((t.snapshot or {}).entities or {}) do
+    local found=false
+    for _,x in ipairs(sf.find_entities_filtered{position={area.center.x+e.position.x,area.center.y+e.position.y},name=e.name}) do
+      if x.force.name~='Fabric Preview' and not (area.excluded or {})[S.entity_key(x)] then found=true;break end
+    end
+    if not found then return true end
+  end
+  return false
+end
 function M.ensure_area(player,t)
   if t.area then
-    if t.area.built and t.area.render_rev~=RENDER_REV and not storage.fabric_job and not t.draft_dirty and not M.check_dirty(t) then M.render_editor(player,t) end
+    if t.area.built and not storage.fabric_job and not t.draft_dirty and not M.check_dirty(t)
+      and (t.area.render_rev~=RENDER_REV or M.area_misses_own(t)) then M.render_editor(player,t) end
     return t.area
   end
   local sf=M.store().collection_surface
