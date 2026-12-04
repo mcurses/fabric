@@ -358,6 +358,9 @@ local function update_slot_badges(row,item,host)
     local tooltip=count>0 and (count..' slot patches · click to inspect') or 'No patches in this slot'
     if label.caption~=caption then label.caption=caption end
     if label.tooltip~=tooltip then label.tooltip=tooltip end
+    -- Clickable only while there is something to inspect: a click on an empty slot's name could only do nothing.
+    local action=count>0 and 'slot_patches' or nil
+    if label.tags.action~=action then label.tags=action and {action=action,id=item.id,slot=i} or {} end
   end
 end
 
@@ -450,12 +453,16 @@ end
 
 -- A toggle shows which state it is in: pressed in and named in its tooltip.
 function M.underlay_tooltip(on) return on and 'The base grid and previews under this template are shown. Click to hide them.' or 'The base grid and previews under this template are hidden. Click to show them.' end
+-- What the Edit window shows, so a button that would open the same thing can say it is open.
+function M.shows(kind,id) return kind..' '..tostring(id) end
 function M.build(player, state)
   state.drag=nil
   local old=player.gui.screen[M.root]
   if old then state.location=old.location end
   M.close(player)
-  local root=player.gui.screen.add{type="frame", name=M.root, direction="vertical", raise_hover_events=true}
+  local root=player.gui.screen.add{type="frame", name=M.root, direction="vertical", raise_hover_events=true,
+    tags={shows=state.parent_template and M.shows('template',state.parent_template.id)
+      or state.camera_area and M.shows('instance',state.camera_area.id) or nil}}
   root.style.width=WINDOW_WIDTH
   root.style.padding=12
   local window_height=(list_top(state)+52)+total_height(visible_items(state))

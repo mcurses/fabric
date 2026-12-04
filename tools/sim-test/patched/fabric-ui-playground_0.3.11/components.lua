@@ -70,14 +70,14 @@ end
 -- Session navigation stays outside content windows, including when they close.
 function M.meta_bar(player)
   local existing=player.gui.top.fabric_ui_meta
-  if existing and existing.tags.version==4 then return existing end
+  if existing and existing.tags.version==5 then return existing end
   if existing then existing.destroy() end
-  local bar=player.gui.top.add{type="frame",name="fabric_ui_meta",direction="horizontal",tags={version=4}}
+  local bar=player.gui.top.add{type="frame",name="fabric_ui_meta",direction="horizontal",tags={version=5}}
   bar.style.padding=4
   for _,spec in ipairs({
     {"World","world"},{"Template Library","collection"},{"Tune","tuning"},{"Reload","reload"},
   }) do
-    local button=bar.add{type="button",caption=spec[1],tags={action=spec[2]}}
+    local button=bar.add{type="button",name="go_"..spec[2],caption=spec[1],tags={action=spec[2]}}
     button.style.height=28
     button.style.padding=4
   end
@@ -88,6 +88,16 @@ end
 -- Tabs of the templates opened in this session: click switches to that template's editor, x drops the tab.
 function M.meta_tabs(player,state,template_of)
   local bar=M.meta_bar(player)
+  -- The workspace the player is in is pressed in; with nothing to close there, a click could only do nothing.
+  local window=player.gui.screen.fabric_ui_playground
+  for name,label in pairs({world='the World',collection='the Template Library'}) do
+    local button=bar['go_'..name]
+    if button then
+      local here=state.workspace==name
+      button.toggled=here;button.enabled=not here or window~=nil
+      button.tooltip=here and ('You are in '..label..'.') or ('Go to '..label..'.')
+    end
+  end
   local current=state.workspace=='collection' and state.parent_template and state.parent_template.id
   local list,parts={},{tostring(current)}
   for _,id in ipairs(state.open_templates or {}) do

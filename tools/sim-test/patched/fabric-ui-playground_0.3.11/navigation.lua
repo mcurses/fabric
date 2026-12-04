@@ -222,12 +222,19 @@ function M.instance_status(player,state)
   panel.subject.caption=cell and ((cell.icon and ('[img='..cell.icon..'] ') or '')..cell.name) or 'No Instance'
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}
+  -- An Edit button for what the Edit window already shows could only do nothing: greyed out, and it says so.
+  local window=player.gui.screen.fabric_ui_playground
+  local open=cell and window and window.valid and window.tags.shows~=nil
+    and window.tags.shows==((template and 'template ' or 'instance ')..tostring(cell.id))
+  panel.edit.enabled=not open
+  panel.edit.tooltip=open and (cell.name..' is open in the Edit window.') or ''
   -- The button lives in the left Fabric panel, named after what it opens; here only while that panel is closed.
   local side=player.gui.screen.fabric_ui_controls
   local here=side and side.visible and side.edit_here
   if here then
     here.caption=cell and ('Edit '..cell.name) or 'Create instance here'
     here.tags=panel.edit.tags
+    here.enabled=panel.edit.enabled;here.tooltip=panel.edit.tooltip
   end
   panel.edit.visible=not here
   if not panel.conflicts then
