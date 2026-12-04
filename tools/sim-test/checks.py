@@ -218,6 +218,9 @@ class Checks:
         if how == "fixed position":
             self.verdict(f"{name} lands exactly where its preview stood", self.compare_ghosts("preview", "landed"))
         else:
+            # A piece pasted onto a preview ghost that already stood there (the same piece of another reference) shares
+            # that ghost: one preview ghost per spot. It is not new after the paste, so it is not counted as pasted.
+            self.lua("__SIM.minus('pasted','g0','pasted')")
             self.verdict(f"{name} lands exactly where the cursor pasted it", self.compare_ghosts("pasted", "landed"))
         self.snap("before_remove")
         removes = self.elements(r"Remove ", "remove")
@@ -245,6 +248,16 @@ class Checks:
         self.click(action="overlap_win")
         self.snap("end")
         self.verdict("choosing an overlapping piece and choosing back leaves everything as it was", self.same("start", "end"))
+
+    def overlap_choice_in_world(self, tid, name):
+        # The editor and the World build the same piece where two references overlap (Exit lane in Max's save).
+        if not self.elements(action="overlap_win"):
+            return self.verdict("a chosen overlapping piece is built in the World", "", "skipped: no overlap here")
+        self.click(action="overlap_win")
+        self.click(action="template_changes")
+        if not self.click(action="edit_commit"):
+            return self.verdict(f"Stitch of a piece chosen in {name}", "no enabled Stitch after choosing")
+        self.world_holds_templates(f" after a piece of {name} was chosen and stitched")
 
     def discard(self, tid, name):
         if self.dirty(tid):
@@ -293,6 +306,7 @@ class Checks:
         self.discard(tid, name)
         self.stitch_without_edit(tid, name)
         self.world_holds_templates()
+        self.overlap_choice_in_world(tid, name)
 
 
 # Pastes the template in the cursor at the template's center, turned (direction 8) and as a shift-build
