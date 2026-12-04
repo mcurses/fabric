@@ -670,6 +670,16 @@ local function left_in_place(id,reason)
   return true
 end
 
+local supports={['rail-ramp']=true,['rail-support']=true}
+local elevated_rails={'elevated-straight-rail','elevated-half-diagonal-rail','elevated-curved-rail-a','elevated-curved-rail-b'}
+-- An elevated rail that stays rests on this ramp or support: it cannot be taken away under it.
+local function rests_on_kept(entity,leaving)
+  for _,rail in ipairs(entity.surface.find_entities_filtered{area=entity.bounding_box,name=elevated_rails}) do
+    if rail.valid and not leaving[rail.unit_number] then return true end
+  end
+  return false
+end
+
 local function removal_blocker(entity, allowed_wires, native, already_owned, instant, explicit)
   -- Vanilla roboports may be mined by the native network, which returns their
   -- stored robots and items. Instant removal cannot meet that contract.
@@ -693,7 +703,10 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   if not (removable[entity.type] or native_policy or instant_policy or direct or named) then
     return 'its prototype has no verified Fabric deconstruction policy'
   end
-  if not (entity.minable or ((instant_rail or native_rail) and entity.minable_flag)) then
+  -- Removed directly, a ramp or support may go too when the rails resting on it go in the same step; that is
+  -- checked against the whole removal (rests_on_kept) and they are destroyed first.
+  local direct_support = direct and supports[entity.name]
+  if not (entity.minable or ((instant_rail or native_rail or direct_support) and entity.minable_flag)) then
     return 'the game does not let it be taken away while something rests on it or it is locked'
   end
   if native_rail and not entity.can_be_destroyed() then return 'a train occupies the rail' end
@@ -980,6 +993,23 @@ local function plan_removal(cell,plan,current,observed,sources,native,owns_remov
         removals[#removals+1]=removal
       end
     end
+  end
+  if not native and not instant then
+    -- Destroyed directly: rails first, then what they rest on, and never a ramp or support under a rail that stays.
+    local leaving={}
+    for _,removal in ipairs(removals) do if removal.entity.unit_number then leaving[removal.entity.unit_number]=true end end
+    local kept={}
+    for _,removal in ipairs(removals) do
+      if supports[removal.entity.name] and not removal.entity.minable and rests_on_kept(removal.entity,leaving) then
+        local reason='an elevated rail that stays rests on it'
+        if not left_in_place(removal.id,reason) then
+          error('Fabric kept '..removal.id..' because '..reason..'. Use /fabric retry when ready.')
+        end
+      else kept[#kept+1]=removal end
+    end
+    removals={}
+    for _,removal in ipairs(kept) do if not supports[removal.entity.name] then removals[#removals+1]=removal end end
+    for _,removal in ipairs(kept) do if supports[removal.entity.name] then removals[#removals+1]=removal end end
   end
   return wires,removals
 end
