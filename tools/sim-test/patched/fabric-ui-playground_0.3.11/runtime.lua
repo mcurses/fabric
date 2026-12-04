@@ -335,7 +335,7 @@ local function settle_blocked(player,t)
 end
 -- Where an object of one reference is refused by an object of another, both want the same ground and the player
 -- chooses which piece is built (M.choose_overlap). Each such spot is one row on the panel (area.overlaps). What
--- lost against a chosen piece is recorded on its reference (ref.drop), so the World leaves out exactly what the
+-- is refused here, chosen or not, is recorded on its reference (ref.drop), so the World leaves out exactly what the
 -- editor leaves out (M.layers). A reference that is not built here keeps what it had: display is no edit.
 local function collect_overlaps(t)
   local area=t.area;local sf=M.store().collection_surface;local c=area.center
@@ -352,14 +352,13 @@ local function collect_overlaps(t)
     local probe=rb and sf.create_entity{name='entity-ghost',inner_name=b.name,position={x=b.position.x+c.x,y=b.position.y+c.y},
       direction=b.direction or defines.direction.north,force='player'}
     if probe then
-      local against,seen,lost={},{},false
+      local against,seen={},{}
       for _,o in ipairs(sf.find_entities_filtered{area=probe.bounding_box}) do
         local id=o.valid and o.type~='entity-ghost' and owner[S.entity_key(o)]
         if id and id~=rb.id and refs[id] then
           local k=M.overlap_key{name=o.name,position={x=o.position.x-c.x,y=o.position.y-c.y}}
           if not seen[id..k] then
             seen[id..k]=true;against[#against+1]={ref=id,key=k,name=o.name}
-            if (refs[id].wins or {})[k] then lost=true end
           end
         end
       end
@@ -370,7 +369,9 @@ local function collect_overlaps(t)
       for _,a in ipairs(rest) do first[#first+1]=a end;against=first
       if against[1] then
         overlaps[#overlaps+1]={ref=rb.id,key=M.overlap_key(b),name=b.name,position=S.copy(b.position),against=against}
-        if lost then drops[rb.id]=drops[rb.id] or {};drops[rb.id][M.overlap_key(b)]=true end
+        -- Every refused piece is left out in the World, chosen or not: the World pastes in another order than the
+        -- editor builds, and without this it built the other piece (Exit lane: two of three spots differed).
+        drops[rb.id]=drops[rb.id] or {};drops[rb.id][M.overlap_key(b)]=true
       end
     end
   end
@@ -395,6 +396,26 @@ local function collect_overlaps(t)
     if ref.wins and next(ref.wins) and M.reference_display(t,ref)~='built' then return end
   end
   for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='built' then ref.drop=drops[ref.id] end end
+  -- With no unstitched reference edit, what the editor leaves out is what the World leaves out now, not only after
+  -- the next Stitch: a save from an older version kept no record, and its World built the other piece. The World
+  -- follows by itself (storage.fabric_drop_changed, control.lua).
+  if ref_signature(t.children)==ref_signature(t.committed_refs) then
+    local by={};for _,ref in ipairs(t.children) do by[ref.id]=ref end
+    for _,ref in ipairs(t.committed_refs or {}) do
+      local child=by[ref.id]
+      if child and M.reference_display(t,child)=='built' and stable(ref.drop or {})~=stable(child.drop or {}) then
+        ref.drop=child.drop and S.copy(child.drop) or nil;storage.fabric_drop_changed=true
+      end
+    end
+  end
+end
+-- Renders a template in the editor again from what is stored, where nothing unstitched can be lost by it.
+function M.rerender_stored(player,t)
+  if t.area and t.area.built and not storage.fabric_job and not t.draft_dirty and not M.check_dirty(t) then
+    M.render_editor(player,t)
+    if t.area.built then collect_overlaps(t) end -- also where the player is not looking
+    return true
+  end
 end
 -- An object of a reference, named the same way in the editor, in ref.wins and ref.drop, and in the World.
 function M.overlap_key(e) return e.name..'@'..e.position.x..','..e.position.y end
@@ -637,8 +658,7 @@ function M.area_misses_own(t)
 end
 function M.ensure_area(player,t)
   if t.area then
-    if t.area.built and not storage.fabric_job and not t.draft_dirty and not M.check_dirty(t)
-      and (t.area.render_rev~=RENDER_REV or M.area_misses_own(t)) then M.render_editor(player,t) end
+    if t.area.render_rev~=RENDER_REV or M.area_misses_own(t) then M.rerender_stored(player,t) end
     return t.area
   end
   local sf=M.store().collection_surface
@@ -1607,7 +1627,8 @@ end
 -- How an instance's square is read from the map. Raised when the reading changes what it sees: an instance
 -- whose baseline was read the older way is rendered once more, so that what was missing unseen gets built and
 -- what stands is its own again. 2: rail signals at the square's edge (their rail just outside) are seen.
-M.CAPTURE_REV=2
+-- 3: where two references overlap, the World builds the piece the editor builds (every refused piece is dropped).
+M.CAPTURE_REV=3
 function M.capture_refill(cell)
   return cell.baseline~=nil and cell.capture_rev~=M.CAPTURE_REV
 end
@@ -1789,7 +1810,21 @@ function M.run_task(player,task,background)
       local previous=generations_before and generations_before[cell.id] or legacy_generations[cell.id]
       local pending=RobotBuilder.work()
       local needs_robot_merge=robots and pending and pending.scopes[cell.id]
-      local additions=not forced[cell.id] and not needs_robot_merge and cell.observed and Builder.plan(previous,generations[cell.id])
+      -- The difference between two lists of parts holds only for an instance that stands as its list says. A piece
+      -- the list names but a later paste replaced is on both lists and was never built: Exit lane's chosen signal
+      -- and rails stayed out of the World after Stitch. Such an instance is rendered anew from its parts.
+      local lacking=false
+      if previous and cell.baseline then
+        local have,neighbor={},{}
+        for _,e in ipairs(cell.baseline.entities or {}) do have[Builder.plan_key(e,cell.center)]=true end
+        for _,ref in ipairs(cell.items) do if ref.neighbor then neighbor[ref.id]=true end end
+        for _,part in ipairs(previous) do if not neighbor[part.ref] and not lacking then
+          for _,e in ipairs(part.snapshot.entities or {}) do
+            if not have[Builder.plan_key(e,part.center)] then lacking=true;break end
+          end
+        end end
+      end
+      local additions=not lacking and not forced[cell.id] and not needs_robot_merge and cell.observed and Builder.plan(previous,generations[cell.id])
       if additions and not Builder.has_overlap(additions,cell) then
         incremental[cell.id] = additions
       elseif cell.baseline then

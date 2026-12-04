@@ -163,10 +163,25 @@ events.on_event(defines.events.on_tick,function(e)
     storage.fabric_neighbor_repair=true;storage.fabric_world_repair_rev=R.CAPTURE_REV
     local p
     for _,candidate in pairs(game.players) do if participates(candidate) then p=candidate;break end end
+    -- Where two references overlap, the World leaves out what the editor leaves out: every template that has
+    -- references is rendered once, which records it (ref.drop), before the World is rendered.
+    if p then for _,t in pairs(R.store().templates or {}) do
+      if t.committed_refs and t.committed_refs[2] then R.rerender_stored(p,t) end
+    end end
+    storage.fabric_drop_changed=nil
     if p and R.store().build_mode~='robots' and R.needs_world_repair() then
-      p.print('Fabric renders the World once more by its present rules: what a neighbouring instance extends into an instance no longer replaces anything there, nature leaves the land the outward rails reach into, and rail signals at an instance\'s edge that were missing are built.')
+      p.print('Fabric renders the World once more by its present rules: what a neighbouring instance extends into an instance no longer replaces anything there, nature leaves the land the outward rails reach into, rail signals at an instance\'s edge that were missing are built, and where two references overlap the World builds the piece the template shows.')
       jobs.start_command(p,{action='rebuild_instance'})
     end
+  end
+  if storage.fabric_drop_changed and not storage.fabric_job and storage.players and R.store() and R.store().world_cell_cache_v2
+    and R.store().build_mode~='robots' then
+    -- The editor found that the World builds another piece where two references overlap (collect_overlaps).
+    storage.fabric_drop_changed=nil
+    for _,candidate in pairs(game.players) do if participates(candidate) then
+      candidate.print('Fabric renders the World once more: where two references overlap, it builds the piece the template shows.')
+      jobs.start_command(candidate,{action='rebuild_instance'});break
+    end end
   end
   if e.tick%60==0 and storage.fabric_job and storage.fabric_job.error then
     local owner=game.get_player(storage.fabric_job.player)
