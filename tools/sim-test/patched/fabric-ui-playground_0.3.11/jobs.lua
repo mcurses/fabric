@@ -101,6 +101,36 @@ function M.keep_on_screen(player)
   local y=math.max(0,math.min(at.y,player.display_resolution.height-height))
   if y~=at.y then panel.location={x=at.x,y=y} end
 end
+-- The ways on from stopped work. Built anew at every stop (the reason, and with it the ways out, may differ from
+-- the stop before) and whenever a panel lacks them: a panel that comes out of a save was built by the version that
+-- stopped, and offered only Retry where this one offers "Leave it out" too.
+local STOP_BUTTONS_REV=2
+function M.stop_buttons(panel,job)
+  if panel.job_buttons then panel.job_buttons.destroy() end
+  local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal',tags={rev=STOP_BUTTONS_REV}}
+  if job.command_failed then buttons.add{type='button',caption='Dismiss',tags={action='job_dismiss'},tooltip='Drop the failed step and release the Fabric queue.'}
+  else
+    buttons.add{type='button',caption='Retry',tags={action='job_retry'},tooltip='Retry the saved step.'}
+    -- Retry alone is no way out when the reason does not go away: the object can also be left where it is.
+    local kept=job.error:match('Fabric kept (%S+) because')
+    if kept then
+      buttons.add{type='button',caption='Leave it there',tags={action='job_leave'},
+        tooltip='Go on without removing '..kept..' (and whatever else of this step cannot be removed). It stays in the World as it is; everything else is still done.'}
+    elseif job.error:find('Fabric could not place',1,true) or job.error:find('Fabric could not build',1,true) then
+      -- The same way on for what cannot be built: it is left out, listed with its spot, tried again later.
+      buttons.add{type='button',caption='Leave it out',tags={action='job_leave'},
+        tooltip='Go on without building what does not fit. Nothing is removed for it; it is listed with a map link and tried again with the next Stitch.'}
+    end
+  end
+end
+-- A stopped panel out of a save gets the present ways on.
+function M.refresh_stop_buttons(player)
+  local job=storage.fabric_job
+  local panel=player.gui.screen.fabric_loading
+  if not (job and job.error and panel and panel.valid) then return end
+  local b=panel.job_buttons
+  if not b or not b.tags or b.tags.rev~=STOP_BUTTONS_REV then M.stop_buttons(panel,job);M.keep_on_screen(player) end
+end
 function M.tick(dispatch,complete,rejected)
   local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
   local player=game.get_player(job.player);if not player then return end
@@ -231,24 +261,7 @@ function M.tick(dispatch,complete,rejected)
       -- the buttons, the only way on, ended below the screen (Max, 2026-12-01: "its cut off").
       M.keep_on_screen(player)
       -- Built anew at every stop: the reason, and with it the ways out, may differ from the stop before.
-      if panel.job_buttons then panel.job_buttons.destroy() end
-      do
-        local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal'}
-        if job.command_failed then buttons.add{type='button',caption='Dismiss',tags={action='job_dismiss'},tooltip='Drop the failed step and release the Fabric queue.'}
-        else
-          buttons.add{type='button',caption='Retry',tags={action='job_retry'},tooltip='Retry the saved step.'}
-          -- Retry alone is no way out when the reason does not go away: the object can also be left where it is.
-          local kept=job.error:match('Fabric kept (%S+) because')
-          if kept then
-            buttons.add{type='button',caption='Leave it there',tags={action='job_leave'},
-              tooltip='Go on without removing '..kept..' (and whatever else of this step cannot be removed). It stays in the World as it is; everything else is still done.'}
-          elseif job.error:find('Fabric could not place',1,true) or job.error:find('Fabric could not build',1,true) then
-            -- The same way on for what cannot be built: it is left out, listed with its spot, tried again later.
-            buttons.add{type='button',caption='Leave it out',tags={action='job_leave'},
-              tooltip='Go on without building what does not fit. Nothing is removed for it; it is listed with a map link and tried again with the next Stitch.'}
-          end
-        end
-      end
+      M.stop_buttons(panel,job)
     end
     if job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
       job.element.caption=job.command_failed and 'Stopped' or 'Stopped · /fabric retry'

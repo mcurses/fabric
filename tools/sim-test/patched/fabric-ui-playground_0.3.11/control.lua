@@ -170,7 +170,7 @@ events.on_event(defines.events.on_tick,function(e)
   end
   if e.tick%60==0 and storage.fabric_job and storage.fabric_job.error then
     local owner=game.get_player(storage.fabric_job.player)
-    if owner then jobs.keep_on_screen(owner) end
+    if owner then jobs.refresh_stop_buttons(owner);jobs.keep_on_screen(owner) end
   end
   if storage.fabric_refresh_requested then
     storage.fabric_refresh_requested=nil
