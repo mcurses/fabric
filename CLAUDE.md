@@ -143,6 +143,11 @@ lists them).
   it is the same kind of object. Grid parts he removed come back with the next re-render where the spot is free;
   his own objects are never replaced by them. *"die muss ich regelmäßig überschreiben, um damit zu bauen … nicht nur
   Poles … die, die ins Grid reinragen"* (Max, 2026-11-29)
+- A template opened without an unstitched edit has every stored object standing in its area as its own; where
+  one is missing, the area is rendered once more from the stored template (`area_misses_own` in `runtime.lua`).
+  Science Exporter in Max's save missed 24 inserters while its editor baseline said "unchanged", and the editor
+  listed 39 changes as "Deleted" that a Stitch would have carried out. *"well if you find bugs, fix them, without
+  additional confirmation from me"* (Max, 2026-12-04)
 - What is "not the template's own" is decided from the objects that stand there now (`live_excluded` in
   `runtime.lua`), never from a remembered list of name and position: a stale entry hides an own object built later.
 
@@ -225,7 +230,12 @@ lists them).
   the reason in its tooltip. A click while Fabric builds or is stopped says so at the cursor and brings the
   stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
   stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint").
-  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
+  A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
+  is in the Edit window; "Template Library" while the player is there with nothing open). A name that only opens
+  something when there is something (a slot's name with patches) is clickable only then. A button whose check
+  is known before the click runs it then: "Unlink" is grey with the reason when another placement shares a
+  position, instead of a stop. *"well if you find bugs, fix them, without additional confirmation from me"*
+  (Max, 2026-12-04)
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
   or the chat. To find what is in the way, search by position without a radius: a radius search only finds
   objects centred on the spot and misses the roboport two tiles away that covers it.
@@ -291,7 +301,9 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - `require` works only while `control.lua` loads; a debug command cannot `require` a module.
 - A headless server crashes when a mod moves a logged-out player who owns a character into the editor.
 - A rail ramp or rail support reads `minable == false` while elevated rails rest on it, although robots remove
-  them in the right order. Test the entity's own `minable_flag` before refusing to remove one.
+  them in the right order. Test the entity's own `minable_flag` before refusing to remove one. Instant build
+  that destroys directly removes the rails first and then what they rest on, and refuses a ramp only when a rail
+  that stays rests on it; it refused every ramp, and adding a template stopped on one (fuzz, 2026-12-04).
 - `find_entities_filtered{position=p}` finds what covers p; with `radius` it finds what is centred near p.
 - A second rail ghost on a spot that already has one is refused, while ghosts of signals and train stops stack.
 - A rail signal or train stop passes `can_place_entity` only when its rail stands. An inserter passes it on a spot
