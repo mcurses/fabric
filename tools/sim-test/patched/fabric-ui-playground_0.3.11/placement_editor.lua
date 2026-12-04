@@ -3,6 +3,7 @@ local placement = require('__fabric-ui-playground__/placement')
 local runtime = require('__fabric-ui-playground__/runtime')
 local snapshots = require('__fabric-ui-playground__/snapshots')
 local world = require('__fabric-ui-playground__/world')
+local claims = require('__fabric-ui-playground__/reference_claims')
 local M = {name = 'fabric_edit_placement'}
 
 function M.close(player,state)
@@ -51,7 +52,14 @@ function M.show(player, state, cell, reference)
     action = 'placement_edit_apply', cell_id = cell.id, ref_id = reference.id, expected = expected,
     center_x = cell.center.x, center_y = cell.center.y,
   }}
-  panel.add{type = 'button', caption = 'Unlink', tooltip = 'Detach this placement and keep its buildings', tags = {
+  -- Unlink is checked here, without changing anything: when it cannot work, the button is grey and says why,
+  -- instead of a click that stops with an error.
+  local can_unlink, why = pcall(function()
+    claims.plan(runtime.store(), cell, reference, player.force, runtime.layers(reference.template_id, nil, reference.slot_assignments))
+  end)
+  why = not can_unlink and tostring(why):gsub('^.-:%d+: ', '') or nil
+  panel.add{type = 'button', name = 'unlink_placement', caption = 'Unlink', enabled = can_unlink,
+    tooltip = can_unlink and 'Detach this placement and keep its buildings' or ('Unlink is not possible here: ' .. why .. '.'), tags = {
     action = 'placement_edit_unlink', cell_id = cell.id, ref_id = reference.id, expected = expected,
   }}
   local scale=player.display_scale
