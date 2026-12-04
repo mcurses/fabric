@@ -371,7 +371,9 @@ local function collect_overlaps(t)
         overlaps[#overlaps+1]={ref=rb.id,key=M.overlap_key(b),name=b.name,position=S.copy(b.position),against=against}
         -- Every refused piece is left out in the World, chosen or not: the World pastes in another order than the
         -- editor builds, and without this it built the other piece (Exit lane: two of three spots differed).
-        drops[rb.id]=drops[rb.id] or {};drops[rb.id][M.overlap_key(b)]=true
+        -- A reference that is only context is not in the World: what it refuses or is refused by is no drop.
+        local member=false;for _,x in ipairs(against) do if not refs[x.ref].preview_only then member=true end end
+        if member and not rb.preview_only then drops[rb.id]=drops[rb.id] or {};drops[rb.id][M.overlap_key(b)]=true end
       end
     end
   end
@@ -392,8 +394,11 @@ local function collect_overlaps(t)
   for _,o in ipairs(overlaps) do o.place,o.spot=place(o),spot(o) end
   table.sort(overlaps,function(a,b) if a.place~=b.place then return a.place<b.place end return a.spot<b.spot end)
   area.overlaps=overlaps;area.overlap_rev=(area.overlap_rev or 0)+1
+  -- Only where every reference that is part of the template is built here is the editor's picture the World's:
+  -- one shown as ghosts or hidden refuses nothing, and recorded then, the World built the other piece the moment
+  -- the player hid a reference (fuzz). Display is no edit, so what was recorded stays.
   for _,ref in ipairs(t.children) do
-    if ref.wins and next(ref.wins) and M.reference_display(t,ref)~='built' then return end
+    if (not ref.preview_only or (ref.wins and next(ref.wins))) and M.reference_display(t,ref)~='built' then return end
   end
   for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='built' then ref.drop=drops[ref.id] end end
   -- With no unstitched reference edit, what the editor leaves out is what the World leaves out now, not only after
