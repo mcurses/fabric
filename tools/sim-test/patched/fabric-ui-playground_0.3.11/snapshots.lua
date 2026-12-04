@@ -243,7 +243,12 @@ end
 function M.entity_key(e) return e.name.."@"..e.position.x..","..e.position.y..":"..e.direction end
 function M.capture(surface,force,bounds,center,exclude,ignore_tiles)
   local inv=game.create_inventory(1);local stack=inv[1];stack.set_stack{name='blueprint'}
-  local params={surface=surface,force=force,area=bounds,
+  -- The blueprint is taken over a margin around the area: a blueprint drops a rail signal whose rail is not in
+  -- it, so a signal at the area's edge on a rail just outside was missing from every capture, and missing in the
+  -- World without anyone noticing. Only what stands inside the area is kept below.
+  local margin=8
+  local params={surface=surface,force=force,area={left_top={x=bounds.left_top.x-margin,y=bounds.left_top.y-margin},
+    right_bottom={x=bounds.right_bottom.x+margin,y=bounds.right_bottom.y+margin}},
     always_include_tiles=false,include_station_names=true,include_trains=false,include_modules=true}
   local mapping=stack.create_blueprint(params)
   local coop='cooperative-blueprinting-v1'
