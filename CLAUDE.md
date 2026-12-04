@@ -135,6 +135,14 @@ lists them).
   (a signal needs its rail). The panel lists the spots with "Go there". *"I want to choose the piece that wins"*,
   *"ich will es auswählen können, nicht Rails over win uh over Signals"*, *"I want to choose the piece on the map
   … I click the rail and say keep this one"* (Max, 2026-12-03)
+- Every piece the editor refuses where two references overlap is left out in the World too (`drop`), chosen or
+  not: the World pastes in its own order, and each paste replaces what is in its way, so it built the other piece.
+  An instance whose parts do not all stand is rendered anew from them at the next Stitch, never patched by the
+  difference between two lists of parts: the pieces a paste had replaced were on both lists and were never built.
+  What the editor leaves out is recorded for the World whenever it renders a template without an unstitched
+  reference edit, and the World follows by itself (`fabric_drop_changed`); a save from before is rendered once.
+  Max chose a signal in Exit lane and stitched; the World removed the rail and built neither. *"In der World …
+  sind ja dann trotzdem die Teile nicht gebaut, die ich ausgewählt hatte."* (Max, 2026-12-04)
 - A built reference is placed in an order that lets its parts fit: its rails first, then the rest, and what was
   refused gets a second look once the base grid stands (`settle_blocked`). Checking everything before anything was
   built refused every signal and station.
