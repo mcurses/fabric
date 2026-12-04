@@ -340,7 +340,17 @@ handle_click=function(e)
     end) end
     ui.raise_rows(p,s)
     local job=storage.fabric_job
-    if job and not job.executing then return end
+    if job and not job.executing then
+      -- A click while work is under way or stopped says why nothing happens, and shows the stopped panel.
+      if not e.command then
+        local panel=p.gui.screen.fabric_loading
+        if panel and panel.valid then panel.bring_to_front() end
+        pcall(function() p.create_local_flying_text{create_at_cursor=true,text=job.error
+          and 'Fabric is stopped: choose a way on in its panel first'
+          or 'Fabric is still building: this works once it is done'} end)
+      end
+      return
+    end
     if t.action=='slot_eligible' and not e.data then return end
     if t.action=='slot_assign' and not e.data then e.data={value=t.value} end
     local expensive={cleanup_templates=true,edit_commit=true,edit_discard=true,change_reset=true,patch_accept=true,patch_commit=true,patch_discard=true,
