@@ -156,15 +156,15 @@ events.on_event(defines.events.on_tick,function(e)
     for _,s in pairs(storage.players) do s.world_dirty=true end
   end
   if e.tick%60==0 then jobs.sweep_marks() end
-  if not storage.fabric_neighbor_repair and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
+  if (storage.fabric_world_repair_rev or 0)<R.CAPTURE_REV and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
     -- Once per save: an older version let a neighbour's outward parts replace an instance's own objects, and built
     -- outward parts around trees. The world is rendered once more by the present rules (Instant build only; in
     -- robots mode it happens with the next change of the world).
-    storage.fabric_neighbor_repair=true
+    storage.fabric_neighbor_repair=true;storage.fabric_world_repair_rev=R.CAPTURE_REV
     local p
     for _,candidate in pairs(game.players) do if participates(candidate) then p=candidate;break end end
     if p and R.store().build_mode~='robots' and R.needs_world_repair() then
-      p.print('Fabric renders the World once more by its present rules: what a neighbouring instance extends into an instance no longer replaces anything there, and nature leaves the land the outward rails reach into.')
+      p.print('Fabric renders the World once more by its present rules: what a neighbouring instance extends into an instance no longer replaces anything there, nature leaves the land the outward rails reach into, and rail signals at an instance\'s edge that were missing are built.')
       jobs.start_command(p,{action='rebuild_instance'})
     end
   end

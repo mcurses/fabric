@@ -835,6 +835,37 @@ function M.settle_left_out(job)
   db.world_outer_signature=tostring(db.world_outer_signature)..'#left-out'
 end
 
+-- Read the older way, a baseline lacks objects Fabric built here (rail signals at the square's edge); the present
+-- reading sees them. Compared as they were, they became changes the player never made ("Added": Discard would
+-- have removed them), and a re-render could neither remove nor build over them. What Fabric built here by its own
+-- record, what the baseline lacks and what was not placed by hand is entered as the instance's own.
+local function complete_baseline(cell,current,observed)
+  local db=M.store()
+  local known,last={},0
+  for _,e in ipairs(cell.baseline.entities or {}) do known[Builder.spec_key(e)]=true;last=math.max(last,e.entity_number) end
+  local built={}
+  for _,part in ipairs((db.world_generations or {})[cell.id] or {}) do
+    local dx,dy=part.center.x-cell.center.x,part.center.y-cell.center.y
+    for _,e in ipairs(part.snapshot.entities or {}) do
+      built[Builder.spec_key(e,{x=dx,y=dy})]=true
+    end
+  end
+  for _,c in ipairs(cell.hand or {}) do if c.after then built[Builder.spec_key(c.after)]=nil end end
+  for _,ref in ipairs(cell.items or {}) do
+    for _,c in ipairs(ref.patches or {}) do if c.after then built[Builder.spec_key(c.after)]=nil end end
+  end
+  cell.observed=cell.observed or {}
+  for _,e in ipairs(current.entities or {}) do
+    local id=Builder.spec_key(e)
+    if built[id] and not known[id] and observed and observed[e.entity_number] then
+      last=last+1
+      local copy=S.copy(e);copy.entity_number=last
+      cell.baseline.entities[#cell.baseline.entities+1]=copy
+      cell.observed[last]=observed[e.entity_number]
+      known[id]=true
+    end
+  end
+end
 function M.scan_patches(cells)
   local db=M.store()
   for _,cell in ipairs(cells or db.cells) do
@@ -844,6 +875,7 @@ function M.scan_patches(cells)
       local current,observed,sources=S.capture(db.world_surface,force,cell.bounds,cell.center,nil,db.build_mode=='robots')
       ReferenceClaims.exclude_unlinked(current,observed,sources,cell.unlinked_units)
       adopt_legacy_world_baseline(cell,current,observed,sources)
+      if M.capture_refill(cell) then complete_baseline(cell,current,observed) end
       local changes=D.compare(cell.baseline,current,cell.observed,observed)
       -- The capture is a blueprint, and a blueprint leaves out some objects that stand on the map (a rail signal
       -- at the cell's edge whose rail lies outside). The very same object still standing there is not deleted.
@@ -1486,10 +1518,33 @@ local function fill_neighbors(scratch,force,cell,fill)
         else kept[#kept+1]=e;numbers[e.entity_number]=true;tried[#tried+1]={e=e,pos=pos,placement=placement} end
       end
     end
-    local wires={}
-    for _,w in ipairs(data.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=w end end
-    data.entities,data.wires,data.tiles=kept,wires,nil
-    if kept[1] then S.place(scratch,force,data,placement.center,cell.bounds,true) end
+    -- A signal finds no object in its way beside an instance's slanted rail, and the lenient paste here puts it
+    -- there, while in the World the two refuse each other and the instance's rail was left out. A neighbour's
+    -- signals are therefore tried after its rails stand, by the strict test a player's build passes.
+    local signals,rest={},{}
+    for _,e in ipairs(kept) do
+      local kind=prototypes.entity[e.name].type
+      if kind=='rail-signal' or kind=='rail-chain-signal' then signals[#signals+1]=e else rest[#rest+1]=e end
+    end
+    local function paste(entities)
+      local wires={}
+      for _,w in ipairs(data.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=w end end
+      local part=S.copy(data);part.entities,part.wires,part.tiles=entities,wires,nil
+      if entities[1] then S.place(scratch,force,part,placement.center,cell.bounds,true) end
+    end
+    paste(rest)
+    local fit={}
+    for _,e in ipairs(signals) do
+      local pos={x=e.position.x+placement.center.x,y=e.position.y+placement.center.y}
+      if scratch.can_place_entity{name=e.name,position=pos,direction=e.direction,force=force,
+        build_check_type=defines.build_check_type.manual} then fit[#fit+1]=e
+      else
+        numbers[e.entity_number]=nil
+        refuse(e,pos,'a rail of this instance',placement.neighbor)
+        for i=#tried,1,-1 do if tried[i].e==e then table.remove(tried,i) end end
+      end
+    end
+    paste(fit)
   end
   for _,made in ipairs(stand_ins) do if made.valid then made.destroy() end end
   S.settle(scratch,force)
@@ -1534,7 +1589,15 @@ function M.needs_world_repair()
   for _,cell in ipairs(db.cells or {}) do if M.neighbor_refill(cell) then return true end end
   return false
 end
+-- How an instance's square is read from the map. Raised when the reading changes what it sees: an instance
+-- whose baseline was read the older way is rendered once more, so that what was missing unseen gets built and
+-- what stands is its own again. 2: rail signals at the square's edge (their rail just outside) are seen.
+M.CAPTURE_REV=2
+function M.capture_refill(cell)
+  return cell.baseline~=nil and cell.capture_rev~=M.CAPTURE_REV
+end
 function M.neighbor_refill(cell)
+  if M.capture_refill(cell) then return true end
   local has=false
   for _,ref in ipairs(cell.items or {}) do if ref.neighbor then has=true end end
   if not has then return false end
@@ -1955,6 +2018,19 @@ function M.run_task(player,task,background)
     local desired,_,staged=S.capture(scratch,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
     if job.build_mode=='robots' then keep_boundary_signals(desired,cell,task.placements) end
     local previous=cell.baseline or S.empty()
+    -- What was left out here is tried again with every render: in the baseline it stands for no object, and
+    -- planned against it, it was never built, also once its spot was free.
+    if cell.left_out and next(cell.left_out) then
+      previous=S.copy(previous)
+      local kept,numbers={},{}
+      for _,e in ipairs(previous.entities or {}) do
+        if cell.left_out[Builder.spec_key(e,cell.center)] and not (cell.observed and cell.observed[e.entity_number]) then
+        else kept[#kept+1]=e;numbers[e.entity_number]=true end
+      end
+      local wires={}
+      for _,w in ipairs(previous.wires or {}) do if numbers[w[1]] and numbers[w[3]] then wires[#wires+1]=w end end
+      previous.entities,previous.wires=kept,wires
+    end
     if job.build_mode=='robots' and #(previous.tiles or {})>0 then
       previous=S.copy(previous);previous.tiles={}
     end
@@ -2152,6 +2228,8 @@ function M.run_task(player,task,background)
     if job.neighbor_left and job.neighbor_left[cell.id] then
       cell.neighbor_left=job.neighbor_left[cell.id];cell.neighbor_fill_rev=1
     end
+    local repair=M.capture_refill(cell)
+    if task.shadow or not cell.baseline then cell.capture_rev=M.CAPTURE_REV end
     local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
     local additions=task.additions or (task.shadow and job.shadow_plans[cell.id])
     if additions then
@@ -2160,6 +2238,9 @@ function M.run_task(player,task,background)
       cell.exact_baseline_bounds=true
       Builder.confirm(cell,additions,current,observed,sources,job.build_receipts and job.build_receipts[cell.id] or {},
         job.configured and job.configured[cell.id],job.build_mode=='robots')
+      -- An incremental render adds only what it built; what Fabric built here before and the older reading
+      -- missed already stood, was never planned, and would stay a stranger to the instance.
+      if repair then complete_baseline(cell,current,observed) end
     else
       cell.baseline, cell.observed = current, observed
       cell.exact_baseline_bounds=true

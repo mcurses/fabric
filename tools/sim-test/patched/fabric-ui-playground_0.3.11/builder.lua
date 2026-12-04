@@ -1099,9 +1099,17 @@ end
 function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,native)
   local baseline = cell.baseline
   local known, last_id, retained = {}, 0, {}
+  -- A part that was left out stands for no object in the baseline; planned again, it is replaced by what is built.
+  local replanned = {}
+  for _, part in ipairs(plan.parts) do
+    for _, entity in ipairs(part.snapshot.entities) do replanned[key(entity, part.center)] = true end
+  end
+  local function gone(entity, id)
+    return plan.removals[id] or (replanned[id] and not cell.observed[entity.entity_number])
+  end
   for _, entity in ipairs(baseline.entities) do
     local id = key(entity, cell.center)
-    if not plan.removals[id] then
+    if not gone(entity, id) then
       known[id] = entity.entity_number
       local desired = plan.settings[id]
       if desired then
@@ -1208,7 +1216,7 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
   local keys = {}
   for _, entity in ipairs(baseline.entities) do
     local id = key(entity, cell.center)
-    if not plan.removals[id] then
+    if not gone(entity, id) then
       keys[entity.entity_number] = id
     else
       cell.observed[entity.entity_number] = nil
