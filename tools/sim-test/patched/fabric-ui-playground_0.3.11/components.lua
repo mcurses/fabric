@@ -99,7 +99,8 @@ function M.meta_tabs(player,state,template_of)
     end
   end
   local current=state.workspace=='collection' and state.parent_template and state.parent_template.id
-  local list,parts={},{tostring(current)}
+  local shown=player.gui.screen.fabric_ui_playground~=nil
+  local list,parts={},{tostring(current),tostring(shown)}
   for _,id in ipairs(state.open_templates or {}) do
     local t=template_of(id)
     if t then list[#list+1]=t;parts[#parts+1]=id..':'..t.name..':'..tostring(t.icon) end
@@ -110,8 +111,11 @@ function M.meta_tabs(player,state,template_of)
   local tabs=bar.add{type='flow',name='open_templates',direction='horizontal',tags={signature=signature}}
   tabs.style.vertical_align='center';tabs.style.left_margin=12;tabs.style.horizontal_spacing=2
   for _,t in ipairs(list) do
+    -- The tab of the template the Edit window shows could only do nothing: greyed out, and it says so.
+    local open=t.id==current and shown
     local button=tabs.add{type='button',caption=(t.icon and ('[img='..t.icon..'] ') or '')..t.name,toggled=t.id==current,
-      tags={action='library_select',id=t.id},tooltip='Switch to '..t.name}
+      enabled=not open,tags={action='library_select',id=t.id},
+      tooltip=open and (t.name..' is open in the Edit window.') or ('Switch to '..t.name)}
     button.style.height=28;button.style.padding=4;button.style.minimal_width=0
     M.reference_remove(tabs,{tags={action='tab_close',id=t.id},tooltip='Close this tab (the template stays in the library)'}).style.right_margin=6
   end
