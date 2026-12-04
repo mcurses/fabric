@@ -140,7 +140,10 @@ lists them).
   An instance whose parts do not all stand is rendered anew from them at the next Stitch, never patched by the
   difference between two lists of parts: the pieces a paste had replaced were on both lists and were never built.
   What the editor leaves out is recorded for the World whenever it renders a template without an unstitched
-  reference edit, and the World follows by itself (`fabric_drop_changed`); a save from before is rendered once.
+  reference edit and with every reference that is part of it built, and the World follows by itself
+  (`fabric_drop_changed`); a save from before is rendered once. A reference hidden or shown as ghosts refuses
+  nothing, and a context reference is not in the World: neither counts. Recorded with Bay spine hidden, the
+  World swapped the pieces at every spot (fuzz).
   Max chose a signal in Exit lane and stitched; the World removed the rail and built neither. *"In der World …
   sind ja dann trotzdem die Teile nicht gebaut, die ich ausgewählt hatte."* (Max, 2026-12-04)
 - A built reference is placed in an order that lets its parts fit: its rails first, then the rest, and what was
@@ -239,7 +242,7 @@ lists them).
   stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
   stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint").
   A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
-  is in the Edit window; "Template Library" while the player is there with nothing open). A name that only opens
+  is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open). A name that only opens
   something when there is something (a slot's name with patches) is clickable only then. A button whose check
   is known before the click runs it then: "Unlink" is grey with the reason when another placement shares a
   position, instead of a stop. *"well if you find bugs, fix them, without additional confirmation from me"*
