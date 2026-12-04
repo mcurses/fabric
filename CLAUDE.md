@@ -64,6 +64,15 @@ lists them).
 - A new rule for how instances are composed repairs the saves made before it, once, by itself, and tells the
   player (`neighbor_fill_rev` per instance, `needs_world_repair`). Work that was planned by the older version and
   comes out of a save runs as it was planned and is repaired after.
+- A neighbour's rail signal stands in a square only where the game would let it stand beside the square's own
+  rails (`can_place_entity` with `build_check_type=manual` on the scratch surface, signals after the rest).
+  The lenient paste put it beside a slanted rail of Bay spine; in the World the two exclude each other, and
+  the rail stayed left out for good. *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
+- What Fabric built in a square by its own record is the instance's own, also where an older reading missed
+  it (`CAPTURE_REV`, `complete_baseline` in `runtime.lua`). Missed, an edge signal showed as "Added" by the
+  player, Discard would have removed it, and a re-render could neither replace nor build over it. A part that
+  was left out stands for no object, so every render tries it again. In Max's save a rail signal stopped
+  every Stitch, and after Retry Bay spine's diagonal rail stayed out under a Grid signal. *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 
 **The Template Library**
 
@@ -198,6 +207,9 @@ lists them).
 - The panel of stopped work is on screen with its reason and all its buttons at every UI scale, also when it
   comes out of a save (`keep_on_screen` in `jobs.lua`). The buttons were added to a panel placed for two lines
   at the lower edge and ended below the screen. *"its cut off"* (Max, 2026-12-01)
+- A stopped panel that comes out of a save gets the buttons the present version offers
+  (`refresh_stop_buttons` in `jobs.lua`): Max's save, stopped by the older version, showed only Retry and no
+  "Leave it out". *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A red frame on a left-out object goes the moment the object stands; a mark never outlives its reason
   (`sweep_marks` in `jobs.lua`). Max created the next instance, the 254 left-out rails were built, and their
   frames stayed: *"da sind jetzt trotzdem ganz viele, ich kann hier nicht bauen, Dinger, obwohl das schon geklärt
@@ -210,7 +222,10 @@ lists them).
   only what works, and a refused paste keeps the template in the cursor with the reason. (Max, 2026-12-03:
   *"yes build 1–4 and fix those five"*)
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
-  the reason in its tooltip.
+  the reason in its tooltip. A click while Fabric builds or is stopped says so at the cursor and brings the
+  stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
+  stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint").
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
   or the chat. To find what is in the way, search by position without a radius: a radius search only finds
   objects centred on the spot and misses the roboport two tiles away that covers it.
@@ -281,6 +296,9 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - A second rail ghost on a spot that already has one is refused, while ghosts of signals and train stops stack.
 - A rail signal or train stop passes `can_place_entity` only when its rail stands. An inserter passes it on a spot
   where an identical inserter stands, and the paste returns the standing one.
+- A blueprint drops a rail signal whose rail is not in it. A capture of a square therefore takes a margin around
+  it and keeps only what stands inside (`S.capture`); without it, every signal at a square's edge on a rail just
+  outside was missing from every reading of the World.
 - Building by script (`create_entity`) does not raise `on_built_entity`; a test that builds this way must set the
   player's `template_dirty` itself or the edit is not seen.
 - The game removes a ghost, also one of another force, when an object is built on its spot. A script can create

@@ -49,6 +49,17 @@ for ci,cell in ipairs(db.cells or {}) do
   for _,ref in ipairs(cell.items or {}) do for _,c in ipairs(ref.patches or {}) do local e=c.before
     if e and e.position then explained[e.name..' '..e.position.x..','..e.position.y]=true end end end
   local missing,wanted,outside={},0,0;local b=cell.bounds
+  local function reach(n) local pr=prototypes.entity[n];local c=pr and pr.collision_box
+    return c and math.max(-c.left_top.x,-c.left_top.y,c.right_bottom.x,c.right_bottom.y) or 0.5 end
+  local own={}
+  for _,ref in ipairs(cell.items or {}) do if not ref.neighbor and not ref.neighbor_group and not ref.preview_only then
+    for _,e in ipairs(R.reference_snapshot(cell,ref).entities or {}) do own[#own+1]={ref=ref,e=e,r=reach(e.name)} end
+  end end
+  local function yields(ref,e)
+    local r=reach(e.name)
+    for _,o in ipairs(own) do if o.ref~=ref and math.abs(o.e.position.x-e.position.x)<r+o.r-0.01
+      and math.abs(o.e.position.y-e.position.y)<r+o.r-0.01 then return true end end
+  end
   for _,ref in ipairs(cell.items or {}) do if not ref.neighbor and not ref.neighbor_group and not ref.preview_only then
     for _,e in ipairs(R.reference_snapshot(cell,ref).entities or {}) do
       local proto=prototypes.entity[e.name]
@@ -58,7 +69,7 @@ for ci,cell in ipairs(db.cells or {}) do
         local k=e.name..' '..e.position.x..','..e.position.y
         local inside=b and p.x>=b.left_top.x and p.x<=b.right_bottom.x and p.y>=b.left_top.y and p.y<=b.right_bottom.y
         if not inside then outside=outside+1
-        elseif #sf.find_entities_filtered{name=e.name,area={{p.x-0.05,p.y-0.05},{p.x+0.05,p.y+0.05}}}==0 and not explained[k] and not explained[e.name..' '..p.x..','..p.y] then
+        elseif #sf.find_entities_filtered{name=e.name,area={{p.x-0.05,p.y-0.05},{p.x+0.05,p.y+0.05}}}==0 and not explained[k] and not explained[e.name..' '..p.x..','..p.y] and not yields(ref,e) then
           missing[#missing+1]=k..' ('..R.ref_name(ref)..')'
         end
       end
@@ -260,16 +271,17 @@ class Checks:
         self.snap("end")
         self.verdict(f"Stitch without an edit of {name} changes nothing", self.same("start", "end"))
 
-    def world_holds_templates(self):
+    def world_holds_templates(self, when=""):
         for cell in json.loads(self.lua(WORLD)):
             problem = (f'{cell["missing"]} of {cell["wanted"]} objects its templates hold are missing and not listed '
                        f'as a change or "No room": {cell["first"]}') if cell["missing"] else ""
-            self.verdict(f'Instance {cell["instance"]} stands as its templates say', problem)
+            self.verdict(f'Instance {cell["instance"]} stands as its templates say{when}', problem)
 
     def run(self):
         S.Sim.snap(self.sim, "boot")  # defines the oracle
         self.lua(GHOSTS % S.PLAYER)
-        self.world_holds_templates()
+        # In the save as it comes, before its stopped work is released and Fabric's one-time repairs run.
+        self.world_holds_templates(" (save as it comes)")
         tid, name = self.open_template()
         if not tid:
             return self.verdict("open a template in the Library", "no template could be opened")
