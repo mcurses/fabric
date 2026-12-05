@@ -278,6 +278,14 @@ lists them).
   *"in Exit Lane habe ich zwei Basebinds. Und alle diese Baseballs sollen auch in dem Template verfügbar sein …
   Per Default werden aber alle durchgereicht."* (Max, 2026-12-05)
 
+- What fills a slot inside a template editor is a reference of that template tied to the slot (`ref.slot`,
+  `Slots.fill`), for its own slots and for the slots of its references alike, with a reference's three switches:
+  shown, ghosts or built, and part of it or context. A context fill only shows what could stand there; the slot
+  stays open and is passed on. A fill that is part of the template fixes the slot: every instance builds it, the
+  slot is no longer offered or passed on (`Slots.fixed`), and an instance's own choice for it no longer counts.
+  The old display-only slot previews became context fills once (`migrate_slot_previews`). *"wir brauchen im
+  Prinzip die gleichen Optionen wie für die References … Wenn ich aber irgendwas da drin fest verankere, sodass
+  es Teil vom Template ist … dann wird der Slot natürlich nicht durchgereicht"* (Max, 2026-12-05)
 - A slot anchor means an object, not a spot. When the player moves that object, the anchor follows it at Stitch,
   and the player is told. It follows only where it is clear which object is meant (all lost anchors of one kind
   fit again after the same shift, or one lost anchor has one candidate); otherwise the row asks for a new anchor.
