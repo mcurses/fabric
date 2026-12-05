@@ -1093,7 +1093,7 @@ local function world_change_blocker(cell,changes,commit)
   end
   for _,c in ipairs(changes) do
     if c.left_out and not commit then
-      local cause=Builder.in_the_way(sf,game.forces['player'],c.before,cell.center,going)
+      local cause=Builder.in_the_way_now(sf,game.forces['player'],c.before,cell.center,going)
       if cause then
         return prototypes.entity[c.before.name].localised_name,' at ('..(c.before.position.x+cell.center.x)..', '..(c.before.position.y+cell.center.y)
           ..') still has no room: '..cause..' is in the way. Remove it there first'
@@ -1116,7 +1116,7 @@ end
 -- What stands in the way of a left-out object right now, or nil when its spot is free.
 function M.no_room_cause(cell,c)
   if not c.left_out or not c.before then return nil end
-  return Builder.in_the_way(M.store().world_surface,game.forces['player'],c.before,cell.center,{})
+  return Builder.in_the_way_now(M.store().world_surface,game.forces['player'],c.before,cell.center,{})
 end
 -- Where a selection of hand-built objects can be stitched: every template of the instance and what fills its slots.
 function M.hand_targets(cell)

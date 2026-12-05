@@ -295,6 +295,32 @@ end
 
 M.in_the_way = in_the_way
 
+-- What keeps an object from standing where it is to be built now, in the World as it stands: in_the_way, and
+-- for a rail signal also a signal beside it. Two signals that guard the same rail end exclude each other without
+-- sharing ground, both on the rail layer, so in_the_way found nothing between The Grid's signal and Provider
+-- block's: "Build it now" was offered, and its paste would have replaced the standing signal. Not for a
+-- composition in progress, where a signal is refused while its own rail is not pasted yet.
+function M.in_the_way_now(surface, force, entity, center, ignore)
+  local cause = in_the_way(surface, force, entity, center, ignore)
+  local kind = prototypes.entity[entity.name].type
+  if cause or not (kind == 'rail-signal' or kind == 'rail-chain-signal') then return cause end
+  local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
+  if surface.can_place_entity{name = entity.name, position = at, direction = entity.direction, force = force,
+    build_check_type = defines.build_check_type.manual} then return nil end
+  local found = {}
+  for _, actual in ipairs(surface.find_entities_filtered{area = {{at.x - 2.5, at.y - 2.5}, {at.x + 2.5, at.y + 2.5}},
+    type = {'rail-signal', 'rail-chain-signal', 'entity-ghost'}}) do
+    local ghost = actual.type == 'entity-ghost'
+    local name = ghost and actual.ghost_name or actual.name
+    local signal = prototypes.entity[name].type == 'rail-signal' or prototypes.entity[name].type == 'rail-chain-signal'
+    if signal and #found < 2 and not (ignore and ignore[actual]) and not (ghost and actual.force.name == 'Fabric Preview')
+      and not (actual.position.x == at.x and actual.position.y == at.y) then
+      found[#found + 1] = (ghost and 'a ghost of ' .. name or name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
+    end
+  end
+  return found[1] and table.concat(found, ', ') or nil
+end
+
 -- Instant build takes nature and enemies out of the way of what it places: a tree, rock, cliff, nest, worm or
 -- biter holds nothing of the player's. Parts that reach beyond an instance's square land on wild land too
 -- (Max, 2026-12-01: a new instance next to trees and nests stopped with no way on).
