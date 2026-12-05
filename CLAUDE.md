@@ -292,6 +292,10 @@ lists them).
   The old display-only slot previews became context fills once (`migrate_slot_previews`). *"wir brauchen im
   Prinzip die gleichen Optionen wie für die References … Wenn ich aber irgendwas da drin fest verankere, sodass
   es Teil vom Template ist … dann wird der Slot natürlich nicht durchgereicht"* (Max, 2026-12-05)
+- A slot's key is a number for a template's own slot and `'r<ref>.<key>'` for a slot passed on from a reference;
+  whatever counts, compares or renumbers slot keys handles both. Comparing every key with the slot count failed
+  "+ Add a Slot" and "Can be filled into a slot" on Exit lane after the slot had already been added (fuzz).
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A slot anchor means an object, not a spot. When the player moves that object, the anchor follows it at Stitch,
   and the player is told. It follows only where it is clear which object is meant (all lost anchors of one kind
   fit again after the same shift, or one lost anchor has one candidate); otherwise the row asks for a new anchor.
