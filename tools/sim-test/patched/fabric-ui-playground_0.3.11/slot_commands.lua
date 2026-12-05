@@ -9,7 +9,9 @@ local function copy_assignments(assignments)
   assert(type(assignments) == 'table', 'Slot assignments must be a table.')
   local result = {}
   for index, template in pairs(assignments) do
-    assert(positive_integer(index) and positive_integer(template), 'Slots and templates require positive IDs.')
+    -- A slot passed on from a reference is named 'r<reference id>.<its key there>' (Slots.list).
+    assert((positive_integer(index) or (type(index) == 'string' and index:match('^r%d+%.') ~= nil)) and positive_integer(template),
+      'Slots and templates require positive IDs.')
     result[index] = template
   end
   return result

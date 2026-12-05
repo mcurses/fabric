@@ -87,17 +87,90 @@ function M.reanchor_text(t,moved)
   return '[Fabric] '..t.name..': '..table.concat(parts,' and ')..(#moved==1 and ' follows its object' or ' follow their objects')
     ..' to where '..(#moved==1 and 'it was' or 'they were')..' moved ('..m.name..', '..table.concat(way,' and ')..').'
 end
+-- Every slot a player of template t can fill: its own (key = its number), then the slots of each reference that is
+-- part of it, passed on. A reference keeps one inside with ref.slots_kept[tostring(key)], and a slot t fills itself
+-- (ref.slot_assignments) is decided there and not passed on. A passed slot's key is 'r<ref id>.<key inside>'; its
+-- anchor is the inner anchor as it stands in t (turned with the reference), path the references down to it.
+function M.list(t,seen)
+  local out={}
+  for i,slot in ipairs(t.slot_definitions or {}) do
+    out[#out+1]={key=i,name=slot.name or ('Slot '..i),anchor=slot.anchor,def=slot,path={},active=M.anchor_exists(t,slot.anchor)}
+  end
+  seen=seen or {};if seen[t.id] then return out end;seen[t.id]=true
+  local R=runtime();local refs,count,nth={}, {}, {}
+  for _,ref in ipairs(t.committed_refs or {}) do
+    if not ref.preview_only and ref.template_id and R.template(ref.template_id) then
+      refs[#refs+1]=ref;count[ref.template_id]=(count[ref.template_id] or 0)+1
+    end
+  end
+  for _,ref in ipairs(refs) do
+    local inner=R.template(ref.template_id)
+    nth[ref.template_id]=(nth[ref.template_id] or 0)+1
+    local label=inner.name..(count[ref.template_id]>1 and (' '..nth[ref.template_id]) or '')
+    for _,e in ipairs(M.list(inner,seen)) do
+      if M.passed(ref,e.key) then
+        local anchor=e.anchor and S.transform({entities={{name=e.anchor.name,position=e.anchor.position,direction=e.anchor.direction}}},ref).entities[1]
+        local path={ref};for _,r in ipairs(e.path) do path[#path+1]=r end
+        out[#out+1]={key='r'..ref.id..'.'..e.key,inner=e.key,ref=ref.id,name=label..' · '..e.name,anchor=anchor,def=e.def,path=path,active=e.active,
+          short=e.short or e.name,group=e.group and (label..' · '..e.group) or label}
+      end
+    end
+  end
+  seen[t.id]=nil
+  return out
+end
+-- Whether a reference passes the slot `key` of its template on to whoever uses the template that holds it.
+function M.passed(ref,key)
+  return not (ref.slots_kept or {})[tostring(key)] and not (ref.slot_assignments or {})[key]
+end
+function M.entry(t,key)
+  if type(key)=='number' then
+    local slot=(t.slot_definitions or {})[key]
+    return slot and {key=key,name=slot.name or ('Slot '..key),anchor=slot.anchor,def=slot,path={},active=M.anchor_exists(t,slot.anchor)}
+  end
+  for _,e in ipairs(M.list(t)) do if e.key==key then return e end end
+end
+-- The key a passed slot has inside reference `ref`, or nil when `key` does not go through it.
+function M.inner_key(ref,key)
+  if type(key)~='string' then return nil end
+  local id,inner=key:match('^r(%d+)%.(.+)$')
+  if tonumber(id)~=ref.id then return nil end
+  inner=tonumber(inner) or inner
+  return M.passed(ref,inner) and inner or nil
+end
+-- What fills template t's references, given what the user of t chose for its passed slots: for each reference id the
+-- assignments inside it, and which key outside each of them answers to.
+function M.split(t,assignments)
+  local inner,outer={}, {}
+  for _,ref in ipairs(t.committed_refs or {}) do
+    local mine,map=nil,{}
+    for key,id in pairs(assignments or {}) do
+      local k=M.inner_key(ref,key)
+      if k then mine=mine or S.copy(ref.slot_assignments or {});mine[k]=id;map[k]=key end
+    end
+    inner[ref.id]=mine or ref.slot_assignments;outer[ref.id]=map
+  end
+  return inner,outer
+end
+-- The transforms from a slot's filler into the template the slot is listed in, outermost first.
+function M.chain(entry,filler)
+  local out={};for _,r in ipairs(entry.path or {}) do out[#out+1]=r end
+  out[#out+1]=M.transform(entry.def,filler)
+  return out
+end
+local function live(host,slot) if slot.path then return slot.active end return M.anchor_exists(host,slot.anchor) end
 function M.compatible(host,slot,filler)
-  if not slot or not M.anchor_exists(host,slot.anchor) then return false end
+  if not slot or not live(host,slot) then return false end
   if not filler or not filler.slot_eligible or not M.anchor_exists(filler,filler.slot_anchor) or M.has_slots(filler) then return false end
   local a,b=prototypes.entity[slot.anchor.name],prototypes.entity[filler.slot_anchor.name]
+  slot=slot.def or slot -- a passed slot turns as its own template turns it: the anchor there decides
   return a and b and a.type==b.type and ((slot.anchor.direction or 0)-(filler.slot_anchor.direction or 0))%4==0
 end
 -- Why a template cannot fill a slot, in a player's words; nil when it can.
 function M.incompatible_reason(host,slot,filler)
   if M.compatible(host,slot,filler) then return nil end
   if not slot then return 'the slot no longer exists' end
-  if not M.anchor_exists(host,slot.anchor) then return 'the slot\'s anchor object is no longer in '..host.name end
+  if not live(host,slot) then return 'the slot\'s anchor object is no longer in '..host.name end
   if not filler then return 'the template no longer exists' end
   if not filler.slot_eligible then return filler.name..' is not marked as a slot template' end
   if not M.anchor_exists(filler,filler.slot_anchor) then return filler.name..' has lost its anchor object' end
@@ -160,7 +233,7 @@ local function renumber(t)
   for i,slot in ipairs(t.slot_definitions) do if not slot.named then slot.name='Slot '..i end end
 end
 function M.name(t,index)
-  local slot=t and (t.slot_definitions or {})[index]
+  local slot=t and M.entry(t,index)
   return slot and slot.name or ('Slot '..index)
 end
 -- Everything that names a slot by its number follows when the numbers change: the previews, what every instance
@@ -182,6 +255,39 @@ local function renumber_uses(t,map)
   end
   for _,host in ipairs(runtime().catalog()) do shift(host.children);shift(host.committed_refs) end
   for _,cell in ipairs(runtime().store().cells) do shift(cell.items) end
+  -- The same slot passed on by a template that holds t: its key there carries the number ('r<ref>.<number>').
+  local function passed(id,map_key,seen)
+    seen=seen or {};if seen[id] then return end;seen[id]=true
+    for _,host in ipairs(runtime().catalog()) do
+      local through={}
+      for _,list in ipairs({host.children or {},host.committed_refs or {}}) do for _,ref in ipairs(list) do if ref.template_id==id then
+        through[ref.id]=true
+        if ref.slots_kept then
+          local kept={};for k,v in pairs(ref.slots_kept) do local j=map_key(tonumber(k) or k);if j then kept[tostring(j)]=v end end
+          ref.slots_kept=next(kept) and kept or nil
+        end
+      end end end
+      if next(through) then
+        local function outer(key)
+          if type(key)~='string' then return key end
+          local rid,inner=key:match('^r(%d+)%.(.+)$')
+          if not (rid and through[tonumber(rid)]) then return key end
+          local j=map_key(tonumber(inner) or inner);return j and ('r'..rid..'.'..j) or nil
+        end
+        local function remap(refs)
+          for _,ref in ipairs(refs or {}) do if ref.template_id==host.id and ref.slot_assignments then
+            local next_assignments={}
+            for k,v in pairs(ref.slot_assignments) do local j=outer(k);if j then next_assignments[j]=v end end
+            ref.slot_assignments=next_assignments
+          end end
+        end
+        for _,other in ipairs(runtime().catalog()) do remap(other.children);remap(other.committed_refs) end
+        for _,cell in ipairs(runtime().store().cells) do remap(cell.items) end
+        passed(host.id,outer,seen)
+      end
+    end
+  end
+  passed(t.id,function(k) if type(k)=='number' then return map(k) end return k end)
 end
 function M.remove(t,index)
   assert(t.slot_definitions[index],'Missing slot')
@@ -193,9 +299,15 @@ end
 function M.move(t,index,to)
   local slots=t.slot_definitions or {}
   assert(slots[index] and slots[to],'Missing slot')
-  slots[index],slots[to]=slots[to],slots[index]
+  -- The slot leaves its place and is put in at the new one; the slots between close up (a drag over several places).
+  table.insert(slots,to,table.remove(slots,index))
   renumber(t)
-  renumber_uses(t,function(i) if i==index then return to elseif i==to then return index end return i end)
+  renumber_uses(t,function(i)
+    if i==index then return to end
+    if index<to and i>index and i<=to then return i-1 end
+    if index>to and i>=to and i<index then return i+1 end
+    return i
+  end)
 end
 function M.rename(t,index,name)
   local slot=assert((t.slot_definitions or {})[index],'Missing slot')
@@ -228,7 +340,7 @@ function M.picker(player,state,id,index)
   local ref;for _,r in ipairs(state.items) do if r.id==id then ref=r end end
   if not ref then return end
   local host=runtime().template(ref.template_id)
-  local slot=host.slot_definitions[index]
+  local slot=M.entry(host,index)
   local target=state.camera_area
   local focus
   if target and not state.parent_template and slot and slot.anchor then

@@ -11,8 +11,9 @@ local function paths(id,target,seen,assignments)
   if id==target then return {{position={x=0,y=0},via={}}} end
   seen[id]=true
   local result={}
+  local inner=Slots.split(R.template(id),assignments)
   for _,ref in ipairs(R.template(id).committed_refs) do if not ref.preview_only then
-    for _,path in ipairs(paths(ref.template_id,target,seen,ref.slot_assignments)) do
+    for _,path in ipairs(paths(ref.template_id,target,seen,inner[ref.id])) do
       local position=S.point(path.position,ref)
       local via={R.template(id).name};for _,name in ipairs(path.via) do via[#via+1]=name end
       result[#result+1]={position=position,via=via}

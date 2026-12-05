@@ -11,7 +11,10 @@ local ROW_HEIGHT, ROW_STEP, LIST_TOP = 36, 40, 52
 local Slots=require('__fabric-ui-playground__/slots')
 local function row_step(item)
   local t=item.template_id and runtime.template(item.template_id)
-  return ROW_STEP+(t and #(t.slot_definitions or {})>0 and (8+#t.slot_definitions*32) or 0)+(item.pending_slots and 52 or 0)
+  local list=t and Slots.list(t) or {}
+  local n,groups,last=#list,0,nil
+  for _,e in ipairs(list) do if e.group and e.group~=last then groups=groups+1 end;last=e.group end
+  return ROW_STEP+(n>0 and (8+n*32+groups*24) or 0)+(item.pending_slots and 52 or 0)
 end
 local function total_height(items) local n=0;for _,item in ipairs(items) do n=n+row_step(item) end;return n end
 local function visible_items(state)
@@ -73,7 +76,7 @@ function M.close(player)
     if old then old.destroy() end
   end
   for _, element in pairs(player.gui.screen.children) do
-    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == hand.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row then element.destroy() end
+    if element.name == M.root or element.name == 'fabric_edit_placement' or element.name == overrides.panel_name or element.name == hand.panel_name or element.name == M.root.."_tuning" or element.name == M.root.."_footer" or element.name == M.root.."_review" or element.tags.fabric_ui_row or element.tags.fabric_slot_grip then element.destroy() end
   end
 end
 
@@ -91,6 +94,7 @@ function M.raise_rows(player,state)
   if footer then footer.bring_to_front() end
   local review=player.gui.screen[M.root.."_review"]
   if review then review.bring_to_front() end
+  for _,element in pairs(player.gui.screen.children) do if element.tags.fabric_slot_grip then element.bring_to_front() end end
   local panel=player.gui.screen[M.root.."_tuning"]
   if panel then panel.bring_to_front() end
   local detail=player.gui.screen[overrides.panel_name]
@@ -130,7 +134,43 @@ function M.layout(player, state, moving_id, raise_rows)
   end
   local review=player.gui.screen[M.root.."_review"]
   if review then review.location={x=math.floor(origin.x+12*scale),y=math.floor(origin.y+72*scale)} end
+  M.layout_slot_grips(player,state)
   if raise_rows then M.raise_rows(player,state) end
+end
+
+-- The slot rows' tops inside the window: the slot manager starts 36 above its end (the "References" label and gaps),
+-- its "Slots" label takes 28, each row its frame height and a gap of 4.
+local function slot_row_tops(state)
+  local t=state.parent_template;local tops={}
+  local y=list_top(state)-slot_height(state)-36+28
+  for i in ipairs(t and t.slot_definitions or {}) do
+    tops[i]=y;y=y+(runtime.template((t.slot_previews or {})[i]) and 80 or 40)+4
+  end
+  return tops,y
+end
+function M.layout_slot_grips(player,state)
+  local root=player.gui.screen[M.root];if not root then return end
+  local scale=player.display_scale;local tops=slot_row_tops(state)
+  local tune=slot_tuning.values(state,'slots')
+  for i,top in pairs(tops) do
+    local frame=player.gui.screen[M.root..'_slotgrip_'..i]
+    if frame and not (state.slot_drag and state.slot_drag.slot==i) then
+      frame.where.visible=false
+      frame.location={x=math.floor(root.location.x+(12+4)*scale),y=math.floor(root.location.y+(top+4+(tune.row_y or 0))*scale)}
+    end
+  end
+end
+-- Where a dragged slot grip would put its slot: the row whose middle it has passed.
+function M.slot_drop(player,state,slot,y)
+  local root=player.gui.screen[M.root];if not root then return slot end
+  local tops,bottom=slot_row_tops(state)
+  local local_y=(y-root.location.y)/player.display_scale+14
+  local to=1
+  for i,top in ipairs(tops) do
+    local next_top=tops[i+1] or bottom
+    if local_y>=(top+next_top)/2 then to=i+1 end
+  end
+  return math.max(1,math.min(#tops,to))
 end
 
 function M.move(player, state, id, y)
@@ -251,7 +291,7 @@ function M.adjust(player,state,element)
   end
 end
 
-local function create_row(player,item)
+local function create_row(player,item,state)
     local row=components.reference_frame(player.gui.screen,{name=row_name(item.id), direction="vertical",
       tags={fabric_ui_row=true, id=item.id}})
     row.style.width=ROW_WIDTH
@@ -304,10 +344,19 @@ local function create_row(player,item)
       for _, child in pairs(element.children) do enable_hover(child) end
     end
     local host=item.template_id and runtime.template(item.template_id)
-    if host and #(host.slot_definitions or {})>0 then
+    local entries=host and Slots.list(host) or {}
+    -- In a template editor every slot line says whether the slot is passed on to whoever uses this template.
+    local editing=state and state.parent_template and state.workspace=='collection'
+    if #entries>0 then
       local slots=row.add{type='flow',name='slots',direction='vertical'};slots.style.left_margin=24;slots.style.vertical_spacing=4;slots.style.top_margin=4
-      for i,slot in ipairs(host.slot_definitions) do
-        local line=slots.add{type='flow',direction='horizontal'};line.style.height=28;line.style.vertical_align='center'
+      local last
+      for _,slot in ipairs(entries) do local i=slot.key
+        if slot.group and slot.group~=last then
+          local head=slots.add{type='label',name='group_'..#slots.children,caption='From '..slot.group,style='caption_label'}
+          head.style.height=20;head.tooltip='Slots of '..slot.group..', passed on by '..host.name
+        end
+        last=slot.group
+        local line=slots.add{type='flow',name='line_'..tostring(i),direction='horizontal'};line.style.height=28;line.style.vertical_align='center'
         local label=line.add{type='label',raise_hover_events=true,tags={action='slot_patches',id=item.id,slot=i}}
         label.style.width=66;label.style.height=28;label.style.vertical_align='center'
         local names={'Empty'};local ids={0};local selected=1
@@ -317,10 +366,20 @@ local function create_row(player,item)
           if t.id==assignment then selected=#ids end
         end
         if assignment and selected==1 then names[#names+1]='Unavailable · '..(runtime.template(assignment).name);ids[#ids+1]=assignment;selected=#ids end
-        local active=Slots.anchor_exists(host,slot.anchor)
+        local active=slot.active
         if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
+        if editing then
+          local filled=assignment~=nil;local passed=not filled and Slots.passed(item,i)
+          local owner=state.parent_template.name
+          local pass=line.add{type='sprite-button',name='pass',sprite='utility/export_slot',style='tool_button',toggled=passed,enabled=not filled,
+            tags={action='slot_pass',id=item.id,slot=i},
+            tooltip=filled and ('Filled here, so whoever uses '..owner..' cannot choose it. Empty it to pass it on.')
+              or passed and ('Passed on: every instance of '..owner..' can fill this slot.\nClick to keep it inside '..owner..'. After Stitch, instances that filled it lose what they put there.')
+              or ('Kept inside '..owner..': its instances do not see it.\nClick to pass it on.')}
+          pass.style.size=28
+        end
         local picker=line.add{type='button',caption=names[selected],enabled=active,raise_hover_events=true,tags={action='slot_open',id=item.id,slot=i}}
-        picker.style.width=222;picker.style.horizontal_align='left'
+        picker.style.width=editing and 190 or 222;picker.style.horizontal_align='left'
         line.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',enabled=assignment~=nil,tags={action='library_select',id=assignment},tooltip=assignment and 'Edit this template' or 'Nothing is chosen for this slot yet, so there is no template to edit'}.style.size=28
         components.reference_remove(line,{enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip=assignment and 'Empty this slot' or 'This slot is already empty'})
       end
@@ -351,10 +410,12 @@ local function update_slot_badges(row,item,host)
   for _,patch in ipairs(item.patches or {}) do
     if patch.slot then counts[patch.slot]=(counts[patch.slot] or 0)+1 end
   end
-  for i,slot in ipairs(host.slot_definitions) do
-    local label=row.slots.children[i].children[1]
+  for _,slot in ipairs(Slots.list(host)) do
+    local i=slot.key
+    local line=row.slots['line_'..tostring(i)];if not line then break end
+    local label=line.children[1]
     local count=counts[i] or 0
-    local caption=(slot.name or ('Slot '..i))..(count>0 and ' [color=1,0.72,0.3]•[/color]' or '')
+    local caption=(slot.short or slot.name)..(count>0 and ' [color=1,0.72,0.3]•[/color]' or '')
     local tooltip=count>0 and (count..' slot patches · click to inspect') or 'No patches in this slot'
     if label.caption~=caption then label.caption=caption end
     if label.tooltip~=tooltip then label.tooltip=tooltip end
@@ -372,9 +433,9 @@ function M.refresh_rows(player,state)
     wanted[item.id]=true
     local row=player.gui.screen[row_name(item.id)]
     local host=item.template_id and runtime.template(item.template_id)
-    local revision=helpers.table_to_json({host and host.slot_definitions or {},item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
+    local revision=helpers.table_to_json({host and host.slot_definitions or {},host and Slots.list(host) and helpers.table_to_json((function() local k={} for _,e in ipairs(Slots.list(host)) do k[#k+1]=e.name..'|'..tostring(e.active) end return k end)()) or '',item.slots_kept or {},state.workspace or '',item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
     if row and row.tags.slot_revision~=revision then row.destroy();row=nil end
-    if not row then create_row(player,item);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
+    if not row then create_row(player,item,state);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
     update_slot_badges(row,item,host)
     local count=overrides.count(item)
     -- Parts of a neighbour that have no room in this instance: the row shows the dot, its panel lists them.
@@ -518,6 +579,7 @@ function M.build(player, state)
     review.style.height=36
     local t=state.parent_template
     local manager=root.add{type='flow',direction='vertical'};manager.style.height=slot_height(state);manager.style.vertical_spacing=4
+    local grips={}
     manager.add{type='label',caption='Slots',style='caption_label'}.style.height=24
     local function anchor_row(i,anchor,label)
       local preview=i>0 and runtime.template((t.slot_previews or {})[i])
@@ -546,17 +608,10 @@ function M.build(player, state)
         no.style.width=92;no.style.height=28
       else
       if i>0 then
-        -- Order handle: Factorio's windows cannot drag a row, so the handle moves a slot one place up or down.
-        local handle=line.add{type='flow',name='slot_handle',direction='vertical'};handle.style.vertical_spacing=0
-        local count=#(t.slot_definitions or {})
-        for _,step in ipairs{{-1,'utility/collapse','up'},{1,'utility/expand','down'}} do
-          local to=i+step[1];local can=to>=1 and to<=count
-          local b=handle.add{type='sprite-button',sprite=step[2],style='frame_action_button',enabled=can,
-            tags={action='slot_move',slot=i,to=to},
-            tooltip=can and ('Move '..label..' '..step[3]..'. What fills it in every instance moves with it; nothing in the World changes.')
-              or (label..' is already the '..(step[1]<0 and 'first' or 'last')..' slot.')}
-          b.style.width=16;b.style.height=14;b.style.padding=0
-        end
+        -- Room for the drag grip. Factorio drags only whole windows, so the grip is its own small window laid over
+        -- this spot (M.layout_slot_grips). (Max, 2026-12-05: "Ich muss die Spots reordern können auf … drag and drop handle.")
+        local handle=line.add{type='empty-widget',name='slot_handle'};handle.style.width=16;handle.style.height=28
+        grips[#grips+1]={slot=i,label=label}
       end
       local renaming=i>0 and state.slot_rename and state.slot_rename.template==t.id and state.slot_rename.slot==i
       if renaming then
@@ -598,6 +653,14 @@ function M.build(player, state)
     manager.add{type='button',caption='+ Add a Slot',enabled=#(t.slot_definitions or {})<32,tags={action='slot_add'}}.style.width=396
     manager.add{type='checkbox',caption='Can be filled into a slot',state=t.slot_eligible or false,enabled=#(t.slot_definitions or {})==0,tags={action='slot_eligible'}}
     if t.slot_eligible then anchor_row(0,t.slot_anchor,'Template anchor') end
+    if #grips>1 then for _,g in ipairs(grips) do
+      local frame=player.gui.screen.add{type='frame',name=M.root..'_slotgrip_'..g.slot,direction='horizontal',style='invisible_frame',tags={fabric_slot_grip=g.slot}}
+      frame.style.padding=0;frame.style.height=28
+      local grip=frame.add{type='empty-widget',name='grip',style='draggable_space_in_train_schedule',
+        tooltip='Drag '..g.label..' up or down to give it another place. What fills it in every instance moves with it; nothing in the World changes.'}
+      grip.style.width=16;grip.style.height=28;grip.style.margin=0;grip.drag_target=frame
+      local where=frame.add{type='label',name='where',style='bold_label',visible=false};where.style.left_margin=4
+    end end
     local section=root.add{type="label",caption="References",style="caption_label"}
     section.style.height=24
   end

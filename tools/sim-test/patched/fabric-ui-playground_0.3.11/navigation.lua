@@ -1,6 +1,7 @@
 local components=require("__fabric-ui-playground__/components")
 local runtime=require("__fabric-ui-playground__/runtime")
 local S=require("__fabric-ui-playground__/snapshots")
+local Slots=require("__fabric-ui-playground__/slots")
 local M={dialog="fabric_ui_new_template"}
 M.tuning_fields={
   {key="icon_size",label="Icon size",default=20,min=12,max=48},
@@ -122,7 +123,7 @@ local function belongs_to(player,state)
           if ref.id==owner then
             local slot=slot_of(ref,name,x,y)
             local filler=slot and runtime.template(ref.slot_assignments[slot])
-            if filler then return what..filler.name..' in slot '..slot..' of '..ref.name..', '..cell.name end
+            if filler then return what..filler.name..' in '..Slots.name(runtime.template(ref.template_id),slot)..' of '..ref.name..', '..cell.name end
             return what..ref.name..', '..cell.name
           end
         end

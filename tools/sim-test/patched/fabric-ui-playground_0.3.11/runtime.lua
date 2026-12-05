@@ -122,16 +122,18 @@ function M.layers(id,seen,assignments)
   seen=seen or {};assert(not seen[id],'Recursive template reference')
   local t=assert(M.template(id),'Missing template');seen[id]=true
   local out={{snapshot=t.snapshot}}
+  -- What the user of t fills into a slot passed on from a reference is filled in there (Slots.list).
+  local inner,outer=Slots.split(t,assignments)
   for _,ref in ipairs(t.committed_refs) do
     if not ref.preview_only then
-    for _,layer in ipairs(M.layers(ref.template_id,seen,ref.slot_assignments)) do
+    for _,layer in ipairs(M.layers(ref.template_id,seen,inner[ref.id])) do
       local snap=S.transform(layer.snapshot,ref)
       -- What lost where two references overlap, as the player chose in the editor (ref.drop, M.choose_overlap).
       if ref.drop and next(ref.drop) then
         local kept={};for _,e in ipairs(snap.entities or {}) do if not ref.drop[M.overlap_key(e)] then kept[#kept+1]=e end end
         snap.entities=kept
       end
-      out[#out+1]={snapshot=snap,reference=ref.id}
+      out[#out+1]={snapshot=snap,reference=ref.id,slot=layer.slot and outer[ref.id][layer.slot]}
     end
     end
   end
@@ -227,7 +229,8 @@ local function ref_signature(refs)
   for _,ref in ipairs(refs or {}) do
     out[#out+1]={id=ref.id,template_id=ref.template_id,x=ref.x or 0,y=ref.y or 0,direction=ref.direction or 0,
       flip_horizontal=ref.flip_horizontal or false,flip_vertical=ref.flip_vertical or false,
-      preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {},wins=ref.wins or {}}
+      preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {},wins=ref.wins or {},
+      slots_kept=ref.slots_kept or {}}
   end
   return stable(out)
 end
@@ -760,11 +763,11 @@ end
 function M.slot_reference(ref,index)
   local host=M.template(ref.template_id)
   local id=ref.slot_assignments and ref.slot_assignments[index]
-  local slot=(host.slot_definitions or {})[index]
+  local slot=Slots.entry(host,index)
   if not id or not slot then return nil end
-  local filler=M.template(id);if not slot.anchor or not filler.slot_anchor then return nil end
-  local proxy=S.copy(ref);proxy.template_id=id;proxy.name=(slot.name or ('Slot '..index))..' · '..filler.name;proxy.icon=filler.icon
-  proxy.slot_assignments=nil;proxy.slot_transform=Slots.transform(slot,filler);proxy.patches={}
+  local filler=M.template(id);if not slot.anchor or not filler or not filler.slot_anchor then return nil end
+  local proxy=S.copy(ref);proxy.template_id=id;proxy.name=slot.name..' · '..filler.name;proxy.icon=filler.icon
+  proxy.slot_assignments=nil;proxy.slot_chain=Slots.chain(slot,filler);proxy.patches={}
   for _,c in ipairs(ref.patches or {}) do if c.slot==index then proxy.patches[#proxy.patches+1]=c end end
   return proxy
 end
@@ -772,10 +775,10 @@ local function classify_slots(cell,ref)
   if not next(ref.slot_assignments or {}) then return end
   local footprints={};local exact={}
   local host=M.template(ref.template_id)
-  for _,layer in ipairs(Slots.layers(host,ref.slot_assignments)) do
+  for _,layer in ipairs(M.layers(host.id,nil,ref.slot_assignments)) do if layer.slot then
     local data=S.transform(layer.snapshot,ref);footprints[layer.slot]=S.bounds(data)
     for _,e in ipairs(data.entities or {}) do exact[e.name..'@'..D.key(e)]=layer.slot end
-  end
+  end end
   for _,change in ipairs(ref.patches or {}) do
     local e=change.before or change.after;change.slot=exact[e.name..'@'..D.key(e)]
     if not change.slot and change.kind=='Added' then
@@ -1158,10 +1161,11 @@ function M.patch_action(player,cell,ref,changes,commit,adopt)
         local data=S.empty();data.entities={S.copy(c[key])}
         data.entities[1].position.x=data.entities[1].position.x-(ref.x or 0);data.entities[1].position.y=data.entities[1].position.y-(ref.y or 0)
         data=S.transform(data,inverse);data=S.transform(data,{flip_horizontal=ref.flip_horizontal,flip_vertical=ref.flip_vertical})
-        if ref.slot_transform then
-          local tr=ref.slot_transform
-          data.entities[1].position.x=data.entities[1].position.x-tr.x;data.entities[1].position.y=data.entities[1].position.y-tr.y
+        -- Down through the references a passed slot came from, then into its filler (Slots.chain).
+        for _,tr in ipairs(ref.slot_chain or {}) do
+          data.entities[1].position.x=data.entities[1].position.x-(tr.x or 0);data.entities[1].position.y=data.entities[1].position.y-(tr.y or 0)
           data=S.transform(data,{direction=(-(tr.direction or 0))%16})
+          if tr.flip_horizontal or tr.flip_vertical then data=S.transform(data,{flip_horizontal=tr.flip_horizontal,flip_vertical=tr.flip_vertical}) end
         end
         copy[key]=data.entities[1]
       end end
@@ -2634,7 +2638,7 @@ function M.assign_slots(player,state,ref_id,assignments)
   if helpers.table_to_json(ref.slot_assignments or {})==helpers.table_to_json(assignments) then return end
   local host=M.template(ref.template_id)
   for index,id in pairs(assignments) do
-    local filler=M.template(id);local why=Slots.incompatible_reason(host,(host.slot_definitions or {})[index],filler)
+    local filler=M.template(id);local why=Slots.incompatible_reason(host,Slots.entry(host,index),filler)
     assert(not why,Slots.name(host,index)..' cannot take '..(filler and filler.name or 'this template')..': '..(why or '')..'.')
     if state.parent_template then assert(not M.depends(id,target.id),'This assignment would create a cycle.') end
   end

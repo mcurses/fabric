@@ -246,6 +246,17 @@ events.on_event(defines.events.on_tick,function(e)
         end)
       end
       world.tick(s,e.tick)
+      if s.slot_drag and e.tick-s.slot_drag.tick>=20 then
+        local drag=s.slot_drag;s.slot_drag=nil
+        safe(p,function()
+          if drag.to~=drag.slot and s.parent_template and not storage.fabric_job then
+            local button=p.gui.top.fabric_slot_drop or p.gui.top.add{type='button',name='fabric_slot_drop',visible=false}
+            button.tags={action='slot_move',slot=drag.slot,to=drag.to}
+            s.slot_delete_ask=nil;s.slot_rename=nil
+            jobs.start(p,button,{})
+          else ui.layout(p,s,nil,true) end
+        end)
+      end
       if s.drag and e.tick-s.drag.tick>=45 then
         local drag=s.drag;s.drag=nil;if s.placement then s.placement.order=drag.preview;placement.restore_preview(p,s) else s.pending_order=drag end
         safe(p,function() ui.layout(p,s,nil,true) end)
@@ -420,6 +431,16 @@ handle_click=function(e)
     elseif a=='slot_preview_remove' then
       local host=s.parent_template;if host and host.slot_previews then host.slot_previews[t.slot]=nil;world.clear(s);R.underlay(p,host);refresh(p,s) end
     elseif a=='slot_open' then Slots.picker(p,s,t.id,t.slot)
+    elseif a=='slot_pass' then
+      -- Whether a reference's slot is passed on is an edit of the template: pending until Stitch, undone by Discard.
+      local host=s.parent_template
+      for _,ref in ipairs(host and host.children or {}) do if ref.id==t.id then
+        local key=tostring(t.slot);ref.slots_kept=ref.slots_kept or {}
+        if ref.slots_kept[key] then ref.slots_kept[key]=nil else ref.slots_kept[key]=true end
+        if not next(ref.slots_kept) then ref.slots_kept=nil end
+        host.review_cache=nil
+      end end
+      ui.refresh_rows(p,s);ui.refresh_summary(p,s)
     elseif a=='slot_picker_close' then local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;Slots.preview_drafts(p,s)
     elseif a=='slot_assign' then
       local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;world.clear(s)
@@ -701,6 +722,13 @@ events.on_event(defines.events.on_gui_location_changed,function(e)
   local p=game.get_player(e.player_index);local s=storage.players and storage.players[p.index];if not s then return end
   safe(p,function()
     if e.element.name==ui.root then s.location=e.element.location;ui.layout(p,s,nil,true)
+    elseif e.element.tags.fabric_slot_grip then
+      -- A slot grip being dragged: say where the slot would go; it is dropped once the grip rests (on_tick).
+      local slot=e.element.tags.fabric_slot_grip;local to=ui.slot_drop(p,s,slot,e.element.location.y)
+      s.slot_drag={slot=slot,to=to,tick=game.tick}
+      local t=s.parent_template;local def=t and (t.slot_definitions or {})[to]
+      e.element.where.caption=to==slot and 'stays here' or ('→ place '..to..(def and (' ('..(def.name or ('Slot '..to))..' moves '..(to<slot and 'down' or 'up')..')') or ''))
+      e.element.where.visible=true
     elseif e.element.tags.fabric_ui_row then if s.placement and e.element.tags.id~=placement.draft_id then ui.layout(p,s,nil,true);return end;s.drag=s.drag or {id=e.element.tags.id};s.drag.tick=game.tick;ui.move(p,s,e.element.tags.id,e.element.location.y) end
   end)
 end)
