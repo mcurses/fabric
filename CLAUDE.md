@@ -164,6 +164,10 @@ lists them).
 
 **Windows**
 
+- "World" in the top bar brings the player back where he looked in the World, at the same zoom, however he
+  left it. The view was kept only when he left by the top bar, and the zoom never: after an Edit button he came
+  back on the first instance, zoomed out (`contexts.world` in `workspaces.lua`). *"wenn ich auf World klicke oben
+  in der Leiste, dann behält er meine vorherige Position nicht. Das muss gefixt werden."* (Max, 2026-12-05)
 - No new pop-up when the button or the window itself can show the state (the anchor button reads "Click an object…"
   while a click is awaited). *"an der Stelle hätte es überhaupt kein Pop-up gebraucht"* (Max, 2026-11-29)
 - A pop-up that is needed opens beside the Edit window (`components.beside`), never detached in a screen corner.

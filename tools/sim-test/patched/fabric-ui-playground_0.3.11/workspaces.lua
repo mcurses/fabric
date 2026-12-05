@@ -58,6 +58,10 @@ function M.select_camera(player,state)
     for _,area in ipairs(areas) do area.border.color=area.template==t and {0.2,0.9,1} or {0.5,0.5,0.5} end
   else
     state.world_camera_mode=true
+    -- Where the player looks in the World is remembered all the time, not only when the top bar's buttons are
+    -- used: an Edit button leaves the World too, and "World" brought him to the first instance, zoomed out.
+    local ok,zoom=pcall(function() return player.zoom end)
+    state.contexts.world.camera={x=player.position.x,y=player.position.y};state.contexts.world.zoom=ok and zoom or nil
     state.world_demo=state.contexts.world.world_demo
     for _,cell in ipairs(db.cells) do if S.inside(player.position,cell.bounds) then state.camera_area=cell end end
     local cell=state.camera_area
@@ -81,7 +85,11 @@ function M.select_camera(player,state)
 end
 function M.switch(player,state,key)
   local db=M.attach(player,state);world.clear(state)
-  if state.world_demo then state.contexts[state.workspace].camera=player.position end
+  if state.world_demo then
+    local surface=state.workspace=='world' and db.world_surface or db.collection_surface
+    -- Only where the player really is: state.workspace may still name the workspace he just left.
+    if player.surface==surface then state.contexts[state.workspace].camera={x=player.position.x,y=player.position.y} end
+  end
   state.workspace=key
   if key=='collection' then
     local t=R.template(1);local area=R.ensure_area(player,t)
@@ -92,7 +100,7 @@ function M.switch(player,state,key)
       or player.force.get_spawn_position(db.world_surface)
     view(player,db,center,db.world_surface)
   end
-  player.zoom=0.35
+  player.zoom=key=='world' and state.contexts.world.zoom or 0.35
   if key=='collection' then -- back on a template that was left zoomed: keep its zoom
     local at=player.position
     for _,seen in pairs(state.template_views or {}) do
