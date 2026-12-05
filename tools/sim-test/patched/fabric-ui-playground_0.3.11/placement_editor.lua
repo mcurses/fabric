@@ -92,6 +92,11 @@ function M.preview(player,state)
   if not panel or not cell or player.surface~=runtime.store().world_surface then return end
   local button=panel.apply_placement
   if not button or button.tags.cell_id~=cell.id then return end
+  -- Apply stays grey, with the reason, while an offset is not a number (it was clickable and stopped with an error).
+  local fields=panel.fabric_transform_fields
+  local numeric=tonumber(fields.fabric_offset_x.text)~=nil and tonumber(fields.fabric_offset_y.text)~=nil
+  button.enabled=numeric
+  button.tooltip=numeric and '' or 'Enter a number in both offset fields.'
   local ok,desired=pcall(M.read,button)
   if not ok or not snapshots.inside(desired.position,cell.bounds) then return end
   local ref
