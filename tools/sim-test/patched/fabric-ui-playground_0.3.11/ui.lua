@@ -24,6 +24,7 @@ local function visible_items(state)
     if not found then copy[#copy+1]=state.placement.row end;items=copy
   end
   local actual={};for _,ref in ipairs(state.items or {}) do actual[ref.id]=ref end
+  do local kept={};for _,ref in ipairs(items) do if ref.slot==nil then kept[#kept+1]=ref end end;items=kept end -- a slot fill is listed in its slot
   local resolved={};for _,ref in ipairs(items) do local item=actual[ref.id] or ref;local draft=state.pending_slots and state.pending_slots[item.id];if draft then local copy={};for k,v in pairs(item) do copy[k]=v end;copy.slot_assignments=draft.assignments;copy.pending_slots=true;item=copy end;resolved[#resolved+1]=item end;items=resolved
   if state.workspace=='world' and state.camera_area and not (state.pending_neighbors==true or (state.pending_neighbors==nil and state.camera_area.neighbors_expanded)) then
     local out={};local group
@@ -41,7 +42,7 @@ end
 local function slot_height(state)
   local t=state.parent_template;if not t then return 0 end
   local height=96+#(t.slot_definitions or {})*44+(t.slot_eligible and 36 or 0)
-  for i in ipairs(t.slot_definitions or {}) do if runtime.template((t.slot_previews or {})[i]) then height=height+40 end end
+  for i in ipairs(t.slot_definitions or {}) do if Slots.fill_ref(t.children,i) then height=height+40 end end
   return height
 end
 local function list_top(state) return LIST_TOP+((state.workspace=="collection" or state.world_camera_mode) and 28 or 0)+(state.parent_template and 92 or 0)+slot_height(state) end
@@ -144,7 +145,7 @@ local function slot_row_tops(state)
   local t=state.parent_template;local tops={}
   local y=list_top(state)-slot_height(state)-36+28
   for i in ipairs(t and t.slot_definitions or {}) do
-    tops[i]=y;y=y+(runtime.template((t.slot_previews or {})[i]) and 80 or 40)+4
+    tops[i]=y;y=y+(Slots.fill_ref(t.children,i) and 80 or 40)+4
   end
   return tops,y
 end
@@ -291,6 +292,27 @@ function M.adjust(player,state,element)
   end
 end
 
+-- The three switches of a slot fill (Slots.fill), as a reference row has them: shown or hidden, ghosts or built,
+-- and fixed in the slot (part of the template) or only a preview there. Built fresh with the row it sits in.
+local function fill_switches(parent,t,fill,slot_name)
+  local filler=runtime.template(fill.template_id);local name=filler and filler.name or fill.name
+  local display=runtime.reference_display(t,fill);local hidden=display=='hidden'
+  local belongs=fill.preview_only and ('It only shows what could stand in '..slot_name..'; the slot stays open.') or ('It is fixed in '..slot_name..', however it is shown.')
+  local eye=parent.add{type='sprite-button',name='fill_show',sprite=hidden and 'utility/close_black' or 'fabric-ui-eye',style='tool_button',
+    tags={action='ref_toggle',id=fill.id},tooltip=(hidden and (name..' is hidden here. Click to show it. ') or (name..' is shown here. Click to hide it. '))..belongs}
+  eye.style.size=28
+  local built=parent.add{type='sprite-button',name='fill_built',sprite='utility/ghost_cursor',style='tool_button',toggled=display=='built',
+    tags={action='ref_built',id=fill.id},tooltip=display=='built' and (name..' is really built here. Click to show it as ghosts. '..belongs)
+      or (name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)}
+  built.style.size=28
+  local member=parent.add{type='sprite-button',name='fill_member',sprite='utility/check_mark',style='tool_button',toggled=not fill.preview_only,
+    tags={action='ref_member',id=fill.id},
+    tooltip=fill.preview_only and (name..' is only a preview in '..slot_name..': whoever uses '..t.name..' can still fill the slot. Click to fix it there: every instance builds it, and the slot is no longer offered or passed on (after Stitch).')
+      or (name..' is fixed in '..slot_name..': every instance of '..t.name..' builds it, and the slot is not offered or passed on. Click to make it a preview only; the slot opens again after Stitch.')}
+  member.style.size=28
+  return hidden
+end
+
 local function create_row(player,item,state)
     local row=components.reference_frame(player.gui.screen,{name=row_name(item.id), direction="vertical",
       tags={fabric_ui_row=true, id=item.id}})
@@ -361,6 +383,9 @@ local function create_row(player,item,state)
         label.style.width=66;label.style.height=28;label.style.vertical_align='center'
         local names={'Empty'};local ids={0};local selected=1
         local assignment=item.slot_assignments and item.slot_assignments[i]
+        -- In a template editor a slot of a reference is filled by a slot fill of the template being edited.
+        local fill=editing and Slots.fill_ref(state.parent_template.children,'r'..item.id..'.'..tostring(i))
+        if fill then assignment=fill.template_id end
         for _,t in ipairs(Slots.choices(host,slot)) do
           names[#names+1]='[img='..t.icon..'] '..t.name;ids[#ids+1]=t.id
           if t.id==assignment then selected=#ids end
@@ -369,19 +394,20 @@ local function create_row(player,item,state)
         local active=slot.active
         if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
         if editing then
-          local filled=assignment~=nil;local context=item.preview_only
+          local filled=assignment~=nil and not (fill and fill.preview_only);local context=item.preview_only
           local passed=not filled and not context and Slots.passed(item,i)
           local owner=state.parent_template.name
           local pass=line.add{type='sprite-button',name='pass',sprite='utility/export_slot',style='tool_button',toggled=passed,enabled=not filled and not context,
             tags={action='slot_pass',id=item.id,slot=i},
             tooltip=context and (host.name..' is only context here, so its slots are not passed on. Make it part of '..owner..' to pass them on.')
-              or filled and ('Filled here, so whoever uses '..owner..' cannot choose it. Empty it to pass it on.')
+              or filled and ((fill and 'Fixed here, so whoever uses '..owner..' cannot choose it. Make the fill a preview only, or empty the slot, to pass it on.' or 'Filled here, so whoever uses '..owner..' cannot choose it. Empty it to pass it on.'))
               or passed and ('Passed on: every instance of '..owner..' can fill this slot.\nClick to keep it inside '..owner..'. After Stitch, instances that filled it lose what they put there.')
               or ('Kept inside '..owner..': its instances do not see it.\nClick to pass it on.')}
           pass.style.size=28
         end
         local picker=line.add{type='button',caption=names[selected],enabled=active,raise_hover_events=true,tags={action='slot_open',id=item.id,slot=i}}
-        picker.style.width=editing and 190 or 222;picker.style.horizontal_align='left'
+        picker.style.width=editing and (fill and 94 or 190) or 222;picker.style.horizontal_align='left';picker.tooltip=names[selected]
+        if fill then fill_switches(line,state.parent_template,fill,slot.short or slot.name) end
         line.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',enabled=assignment~=nil,tags={action='library_select',id=assignment},tooltip=assignment and 'Edit this template' or 'Nothing is chosen for this slot yet, so there is no template to edit'}.style.size=28
         components.reference_remove(line,{enabled=assignment~=nil,tags={action='slot_assign',id=item.id,slot=i,value=0},tooltip=assignment and 'Empty this slot' or 'This slot is already empty'})
       end
@@ -435,7 +461,13 @@ function M.refresh_rows(player,state)
     wanted[item.id]=true
     local row=player.gui.screen[row_name(item.id)]
     local host=item.template_id and runtime.template(item.template_id)
-    local revision=helpers.table_to_json({host and host.slot_definitions or {},host and Slots.list(host) and helpers.table_to_json((function() local k={} for _,e in ipairs(Slots.list(host)) do k[#k+1]=e.name..'|'..tostring(e.active) end return k end)()) or '',item.slots_kept or {},state.workspace or '',item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
+    local revision=helpers.table_to_json({host and host.slot_definitions or {},host and Slots.list(host) and helpers.table_to_json((function() local k={} for _,e in ipairs(Slots.list(host)) do k[#k+1]=e.name..'|'..tostring(e.active) end return k end)()) or '',item.slots_kept or {},state.workspace or '',(function()
+      -- the slot fills of this reference: what fills them, whether fixed, how shown
+      local t=state.parent_template;local k={}
+      if t and state.workspace=='collection' then for _,r in ipairs(t.children) do if r.slot~=nil and tostring(r.slot):match('^r'..item.id..'%.') then
+        k[#k+1]=tostring(r.slot)..'='..r.template_id..(r.preview_only and 'c' or 'p')..runtime.reference_display(t,r)
+      end end end
+      return table.concat(k,',') end)(),item.slot_assignments or {},item.pending_slots or false,item.name,item.placement_draft or false,runtime.store().slot_revision or 0})
     if row and row.tags.slot_revision~=revision then row.destroy();row=nil end
     if not row then create_row(player,item,state);row=player.gui.screen[row_name(item.id)];row.tags={fabric_ui_row=true,id=item.id,slot_revision=revision} end
     update_slot_badges(row,item,host)
@@ -584,7 +616,8 @@ function M.build(player, state)
     local grips={}
     manager.add{type='label',caption='Slots',style='caption_label'}.style.height=24
     local function anchor_row(i,anchor,label)
-      local preview=i>0 and runtime.template((t.slot_previews or {})[i])
+      local fill=i>0 and Slots.fill_ref(t.children,i) or nil
+      local preview=fill and runtime.template(fill.template_id)
       local frame
       if i>0 then
         frame=components.reference_frame(manager,{direction='vertical',raise_hover_events=true,tags={preview_anchor=i}})
@@ -645,10 +678,15 @@ function M.build(player, state)
         local contents=row.add{type='flow',direction='horizontal',raise_hover_events=true,tags={preview_anchor=i,slot_tune_kind='slot_previews'}}
         contents.style.width=380;contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
         local icon=contents.add{type='sprite',name='preview_icon',sprite=preview.icon or 'item/blueprint',raise_hover_events=true,tags={preview_anchor=i}};icon.style.size=28
-        local name=contents.add{type='label',name='slot_label',caption=preview.name,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
-        name.style.width=292;name.style.single_line=true -- slot_tuning sets the final width; it must leave room for the Edit button
+        -- The fill's one word is whether it is fixed in the slot; how it is shown is told by the switches alone.
+        local context=fill and fill.preview_only or false
+        local caption=preview.name..(context and ' [color=0.55,0.8,1](context)[/color]' or '')
+        local name=contents.add{type='label',name='slot_label',caption=caption,style='bold_label',tooltip=preview.name,raise_hover_events=true,tags={preview_anchor=i}}
+        name.style.width=196;name.style.single_line=true -- slot_tuning sets the final width; it must leave room for the switches and the Edit button
+        if fill_switches(contents,t,fill,label) then name.caption='[color=0.55,0.55,0.55]'..caption..'[/color]' end
         contents.add{type='sprite-button',sprite='utility/rename_icon',style='tool_button',tags={action='library_select',id=preview.id},tooltip='Edit this template'}.style.size=28
-        components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,tooltip='Remove preview'})
+        components.reference_remove(contents,{name='slot_remove',tags={action='slot_preview_remove',slot=i,preview_anchor=i},raise_hover_events=true,
+          tooltip=context and ('Remove '..preview.name..' from '..label) or ('Take '..preview.name..' out of '..label..': a pending change, the slot opens again after Stitch')})
       end
     end
     for i,slot in ipairs(t.slot_definitions or {}) do anchor_row(i,slot.anchor,slot.name or ('Slot '..i)) end

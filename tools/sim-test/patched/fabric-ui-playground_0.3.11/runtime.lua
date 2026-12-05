@@ -115,6 +115,29 @@ local function prepare_ref(ref)
   ref.overrides={};ref.override_fixture_v2=true
   return ref
 end
+-- A new reference with the next id (a slot fill, Slots.fill).
+function M.make_ref(ref)
+  local db=M.store();ref.id=db.next_ref;db.next_ref=db.next_ref+1
+  ref.flip_horizontal=ref.flip_horizontal or false;ref.flip_vertical=ref.flip_vertical or false
+  return prepare_ref(ref)
+end
+-- Saves from before slot fills kept a template's slot previews in t.slot_previews, shown only. They become context
+-- fills, stored as they are (in the stored and the edited references alike), so nothing becomes a pending change.
+function M.migrate_slot_previews()
+  local db=M.store();if not db or not db.templates then return end
+  for _,t in ipairs(M.catalog()) do if t.slot_previews and next(t.slot_previews) then
+    for i,id in pairs(t.slot_previews) do
+      local slot=(t.slot_definitions or {})[i];local filler=M.template(id)
+      if slot and slot.anchor and filler and filler.slot_anchor and not Slots.fill_ref(t.children,i) then
+        local transform=Slots.transform(slot,filler)
+        local ref=M.make_ref{template_id=id,x=transform.x,y=transform.y,direction=transform.direction,preview_only=true,slot=i}
+        t.children[#t.children+1]=ref
+        t.committed_refs=t.committed_refs or {};local copy=S.copy(ref);t.committed_refs[#t.committed_refs+1]=copy
+      end
+    end
+    t.slot_previews=nil
+  end end
+end
 function M.catalog()
   local out={};for _,id in ipairs(M.store().order) do out[#out+1]=M.template(id) end;return out
 end
@@ -230,7 +253,7 @@ local function ref_signature(refs)
     out[#out+1]={id=ref.id,template_id=ref.template_id,x=ref.x or 0,y=ref.y or 0,direction=ref.direction or 0,
       flip_horizontal=ref.flip_horizontal or false,flip_vertical=ref.flip_vertical or false,
       preview_only=ref.preview_only or false,slot_assignments=ref.slot_assignments or {},wins=ref.wins or {},
-      slots_kept=ref.slots_kept or {}}
+      slots_kept=ref.slots_kept or {},slot=ref.slot~=nil and tostring(ref.slot) or false}
   end
   return stable(out)
 end

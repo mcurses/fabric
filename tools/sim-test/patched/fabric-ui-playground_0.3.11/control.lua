@@ -155,6 +155,11 @@ events.on_event(defines.events.on_tick,function(e)
     storage.fabric_hand_rescanned=true
     for _,s in pairs(storage.players) do s.world_dirty=true end
   end
+  if not storage.fabric_slot_fills and R.store() then
+    -- Once per save: slot previews of an older version become context fills (on_configuration_changed does not
+    -- run when only the code changed).
+    storage.fabric_slot_fills=true;R.migrate_slot_previews()
+  end
   if e.tick%60==0 then jobs.sweep_marks() end
   if (storage.fabric_world_repair_rev or 0)<R.CAPTURE_REV and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
     -- Once per save: an older version let a neighbour's outward parts replace an instance's own objects, and built
@@ -429,7 +434,7 @@ handle_click=function(e)
       local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil
       Slots.author_select(p,s,t.slot,t.value);refresh(p,s)
     elseif a=='slot_preview_remove' then
-      local host=s.parent_template;if host and host.slot_previews then host.slot_previews[t.slot]=nil;world.clear(s);R.underlay(p,host);refresh(p,s) end
+      if s.parent_template then world.clear(s);Slots.fill(p,s,t.slot,0);refresh(p,s) end
     elseif a=='slot_open' then Slots.picker(p,s,t.id,t.slot)
     elseif a=='slot_pass' then
       -- Whether a reference's slot is passed on is an edit of the template: pending until Stitch, undone by Discard.
@@ -442,6 +447,17 @@ handle_click=function(e)
       end end
       ui.refresh_rows(p,s);ui.refresh_summary(p,s)
     elseif a=='slot_picker_close' then local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;Slots.preview_drafts(p,s)
+    elseif a=='slot_assign' and s.parent_template and s.workspace=='collection' then
+      -- In a template editor a reference's slot is filled by a slot fill of the template: a reference of its own,
+      -- context by default, with the switches of a reference (Slots.fill). An older fill stored on the reference
+      -- itself is taken out with it.
+      local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;world.clear(s)
+      local host=s.parent_template
+      for _,ref in ipairs(host.children) do if ref.id==t.id and ref.slot_assignments and ref.slot_assignments[t.slot] then
+        ref.slot_assignments=S.copy(ref.slot_assignments);ref.slot_assignments[t.slot]=nil
+      end end
+      Slots.fill(p,s,'r'..t.id..'.'..tostring(t.slot),e.data.value)
+      ui.refresh_rows(p,s);refresh(p,s)
     elseif a=='slot_assign' then
       local panel=p.gui.screen.fabric_template_picker;if panel then panel.destroy() end;s.slot_picker=nil;world.clear(s)
       Slots.draft(p,s,t.id,t.slot,e.data.value)
@@ -501,7 +517,7 @@ handle_click=function(e)
     elseif a=='settings_close' then settings.close(p)
     elseif a=='settings_apply' then settings.apply(p);refresh(p,s)
     elseif a=='ref_member' then
-      if s.parent_template then R.toggle_reference_member(p,s.parent_template,t.id);review.changes(s.parent_template,true);ui.refresh_rows(p,s);refresh(p,s) end
+      if s.parent_template then R.toggle_reference_member(p,s.parent_template,t.id);s.parent_template.review_cache=nil;review.changes(s.parent_template,true);ui.refresh_rows(p,s);refresh(p,s) end
     elseif a=='ref_toggle' or a=='ref_built' then
       -- The pointer rests on the row: drop its hover preview first, or a hidden reference stays on screen until
       -- the pointer leaves.
@@ -509,6 +525,7 @@ handle_click=function(e)
         world.clear(s);s.highlight_id=nil
         if a=='ref_built' then R.toggle_reference_built(p,s.parent_template,t.id) else R.toggle_reference(p,s.parent_template,t.id) end
         ui.refresh_rows(p,s)
+        if Slots.fill_ref and (function() for _,r in ipairs(s.parent_template.children) do if r.id==t.id then return type(r.slot)=='number' end end end)() then refresh(p,s) end -- a fill of an own slot sits in the slot list
       end
     elseif a=='toggle_underlay' then
       local template=s.parent_template

@@ -87,15 +87,65 @@ function M.reanchor_text(t,moved)
   return '[Fabric] '..t.name..': '..table.concat(parts,' and ')..(#moved==1 and ' follows its object' or ' follow their objects')
     ..' to where '..(#moved==1 and 'it was' or 'they were')..' moved ('..m.name..', '..table.concat(way,' and ')..').'
 end
+-- A slot fill: a reference of t that stands in one of t's slots (ref.slot = the slot's key in t: its number, or
+-- 'r<ref>.<key>' for a slot passed on by a reference). It is a reference like any other, with the same three
+-- switches: part of t or context, hidden, ghosts or built. A fill that is part of t fixes the slot: every instance
+-- builds it, and the slot is neither offered to t's instances nor passed on. A context fill only shows what could
+-- stand there; the slot stays open. *"wir brauchen im Prinzip die gleichen Optionen wie für die References … Wenn
+-- ich aber irgendwas da drin fest verankere, sodass es Teil vom Template ist … dann wird der Slot natürlich nicht
+-- durchgereicht"* (Max, 2026-12-05)
+---@return table|nil
+function M.fill_ref(refs,key)
+  if key==nil then return nil end
+  for _,r in ipairs(refs or {}) do if r.slot~=nil and tostring(r.slot)==tostring(key) then return r end end
+end
+-- Whether t fills slot `key` itself (stored state; `refs` = t.children for the state being edited).
+function M.fixed(t,key,refs)
+  local r=M.fill_ref(refs or t.committed_refs,key);return r~=nil and not r.preview_only
+end
+-- Where slot `key` of t is, in t's own coordinates, and its definition (for compatibility), from the references
+-- as they are being edited.
+function M.locate(t,key,refs)
+  refs=refs or t.children
+  if type(key)=='number' then local slot=(t.slot_definitions or {})[key];return slot and slot.anchor,slot end
+  local rid,inner=tostring(key):match('^r(%d+)%.(.+)$');rid=tonumber(rid);inner=tonumber(inner) or inner
+  for _,ref in ipairs(refs or {}) do if ref.id==rid and ref.template_id then
+    local host=runtime().template(ref.template_id);if not host then return nil end
+    local anchor,def=M.locate(host,inner,host.committed_refs)
+    if not anchor then return nil end
+    return S.transform({entities={{name=anchor.name,position=anchor.position,direction=anchor.direction}}},ref).entities[1],def
+  end end
+end
+-- Puts template `id` into slot `key` of the template being edited, or empties it (id 0 or nil). A new fill is
+-- context, as a new reference is; one that replaces another keeps whether it was part of the template.
+function M.fill(player,state,key,id)
+  local R=runtime();local t=state.parent_template;if not t then return end
+  local old=M.fill_ref(t.children,key)
+  local before=old and R.reference_display(t,old)
+  if old then for i,r in ipairs(t.children) do if r==old then table.remove(t.children,i);break end end end
+  local made
+  if id and id~=0 then
+    local anchor,def=M.locate(t,key);local filler=R.template(id)
+    if anchor and filler and filler.slot_anchor then
+      local transform=M.transform({anchor=anchor},filler)
+      made=R.make_ref{template_id=id,x=transform.x,y=transform.y,direction=transform.direction,preview_only=not old or old.preview_only,slot=key}
+      t.children[#t.children+1]=made
+    end
+  end
+  t.review_cache=nil
+  clear_preview(state)
+  if before=='built' or (made and R.reference_display(t,made)=='built') then R.render_editor(player,t,R.capture(t)) else R.underlay(player,t) end
+  return made
+end
 -- Every slot a player of template t can fill: its own (key = its number), then the slots of each reference that is
 -- part of it, passed on. A reference keeps one inside with ref.slots_kept[tostring(key)], and a slot t fills itself
 -- (ref.slot_assignments) is decided there and not passed on. A passed slot's key is 'r<ref id>.<key inside>'; its
 -- anchor is the inner anchor as it stands in t (turned with the reference), path the references down to it.
 function M.list(t,seen)
   local out={}
-  for i,slot in ipairs(t.slot_definitions or {}) do
+  for i,slot in ipairs(t.slot_definitions or {}) do if not M.fixed(t,i) then
     out[#out+1]={key=i,name=slot.name or ('Slot '..i),anchor=slot.anchor,def=slot,path={},active=M.anchor_exists(t,slot.anchor)}
-  end
+  end end
   seen=seen or {};if seen[t.id] then return out end;seen[t.id]=true
   local R=runtime();local refs,count,nth={}, {}, {}
   for _,ref in ipairs(t.committed_refs or {}) do
@@ -108,7 +158,7 @@ function M.list(t,seen)
     nth[ref.template_id]=(nth[ref.template_id] or 0)+1
     local label=inner.name..(count[ref.template_id]>1 and (' '..nth[ref.template_id]) or '')
     for _,e in ipairs(M.list(inner,seen)) do
-      if M.passed(ref,e.key) then
+      if M.passed(ref,e.key) and not M.fixed(t,'r'..ref.id..'.'..e.key) then
         local anchor=e.anchor and S.transform({entities={{name=e.anchor.name,position=e.anchor.position,direction=e.anchor.direction}}},ref).entities[1]
         local path={ref};for _,r in ipairs(e.path) do path[#path+1]=r end
         out[#out+1]={key='r'..ref.id..'.'..e.key,inner=e.key,ref=ref.id,name=label..' · '..e.name,anchor=anchor,def=e.def,path=path,active=e.active,
@@ -145,7 +195,7 @@ function M.split(t,assignments)
   for _,ref in ipairs(t.committed_refs or {}) do
     local mine,map=nil,{}
     for key,id in pairs(assignments or {}) do
-      local k=M.inner_key(ref,key)
+      local k=not M.fixed(t,key) and M.inner_key(ref,key)
       if k then mine=mine or S.copy(ref.slot_assignments or {});mine[k]=id;map[k]=key end
     end
     inner[ref.id]=mine or ref.slot_assignments;outer[ref.id]=map
@@ -187,7 +237,7 @@ end
 function M.layers(host,assignments,seen)
   local R=runtime();local out={}
   for i,slot in ipairs(host.slot_definitions or {}) do
-    local id=assignments and assignments[i];local filler=id and R.template(id)
+    local id=assignments and not M.fixed(host,i) and assignments[i];local filler=id and R.template(id)
     if M.compatible(host,slot,filler) then
       local transform=M.transform(slot,filler)
       for _,layer in ipairs(R.layers(id,seen)) do out[#out+1]={snapshot=S.transform(layer.snapshot,transform),slot=i} end
@@ -243,6 +293,13 @@ local function renumber_uses(t,map)
   local previews={}
   for i,id in pairs(t.slot_previews or {}) do local j=map(i);if j then previews[j]=id end end
   t.slot_previews=previews
+  local function refill(refs,map_key)
+    for i=#(refs or {}),1,-1 do local ref=refs[i];if ref.slot~=nil then
+      local j=map_key(ref.slot);if j==nil then table.remove(refs,i) else ref.slot=j end
+    end end
+  end
+  local function own(k) if type(k)=='number' then return map(k) end return k end
+  refill(t.children,own);refill(t.committed_refs,own)
   local function shift(refs)
     for _,ref in ipairs(refs or {}) do if ref.template_id==t.id then
       if ref.slot_assignments then
@@ -282,6 +339,7 @@ local function renumber_uses(t,map)
           end end
         end
         for _,other in ipairs(runtime().catalog()) do remap(other.children);remap(other.committed_refs) end
+        refill(host.children,outer);refill(host.committed_refs,outer)
         for _,cell in ipairs(runtime().store().cells) do remap(cell.items) end
         passed(host.id,outer,seen)
       end
@@ -374,8 +432,7 @@ end
 function M.author_select(player,state,index,id)
   local t=state.parent_template;local slot=t and t.slot_definitions[index]
   if not slot or not M.compatible(author_host(t),slot,runtime().template(id)) then return end
-  t.slot_previews=t.slot_previews or {};t.slot_previews[index]=id
-  clear_preview(state);runtime().underlay(player,t)
+  M.fill(player,state,index,id)
 end
 function M.highlight_anchor(player,state,index)
   clear_preview(state)
@@ -387,8 +444,9 @@ function M.highlight_anchor(player,state,index)
     state.highlight_objects[#state.highlight_objects+1]=rendering.draw_rectangle{surface=player.surface,
       left_top=box.left_top,right_bottom=box.right_bottom,color=color,width=3,filled=false,draw_on_ground=false,players={player.index}}
   end
-  for _,layer in ipairs(M.author_layers(t)) do if layer.slot==index then
-    for _,e in ipairs(layer.snapshot.entities or {}) do
+  local fill=index>0 and M.fill_ref(t.children,index)
+  for _,layer in ipairs(fill and runtime().layers(fill.template_id) or {}) do do
+    for _,e in ipairs(S.transform(layer.snapshot,fill).entities or {}) do
       local box=prototypes.entity[e.name].selection_box
       local p={x=t.area.center.x+e.position.x,y=t.area.center.y+e.position.y}
       outline({left_top={x=p.x+box.left_top.x,y=p.y+box.left_top.y},right_bottom={x=p.x+box.right_bottom.x,y=p.y+box.right_bottom.y}},{0.2,0.8,1,1})

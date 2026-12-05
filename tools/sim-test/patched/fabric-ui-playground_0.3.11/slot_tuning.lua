@@ -42,7 +42,7 @@ function M.apply(root,state)
           if el.preview_button then el.preview_button.style.width=t.preview_width end
         end
       end
-      if kind=='slot_previews' and el.slot_label then el.slot_label.style.width=380-t.icon_size-t.remove_width-8-36 end -- 36: the Edit button and its gap
+      if kind=='slot_previews' and el.slot_label then el.slot_label.style.width=380-t.icon_size-t.remove_width-8-36-96 end -- 36: the Edit button and its gap; 96: the fill's three switches
     end
     for _,child in ipairs(el.children or {}) do visit(child) end
   end
