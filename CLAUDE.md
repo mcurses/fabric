@@ -254,6 +254,12 @@ lists them).
 - Stopped work says on its own panel, as text, what is in the way (the object and where), not only in a tooltip
   or the chat. To find what is in the way, search by position without a radius: a radius search only finds
   objects centred on the spot and misses the roboport two tiles away that covers it.
+- What keeps a rail signal from standing includes a signal beside it: two signals that guard the same rail end
+  exclude each other without sharing ground, on the rail layer (`Builder.in_the_way_now`). An instance's
+  templates are composed in order and a later one takes the ground, as the player builds over the base grid, so
+  in Instance 4 of Max's save Provider block's signal stands where The Grid's would; nothing was named in the
+  way, "Build it now" was offered, and its paste would have replaced the standing signal. *"well if you find
+  bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A change stitched into a template may not fit in another place that uses the template (the Grid's roboport
   stands there). The work then goes on by itself: the object is left out in that place, nothing is removed for
   it, and the place shows it as a conflict: "No room" under the instance's changes, a message with a map link
