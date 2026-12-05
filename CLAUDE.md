@@ -269,6 +269,14 @@ lists them).
 
 **Slots**
 
+- The slots of a template's references are its slots too: Exit lane's instances fill the slots of both Bay spines
+  in it, listed under "From Bay spine 1/2". Every slot is passed on by default; a switch on the slot's line in the
+  template editor keeps one inside (`slots_kept` on the reference, an edit until Stitch). A slot the template fills
+  itself is not passed on. A passed fill goes down into the reference it belongs to (`Slots.split`), so it turns
+  and mirrors with that reference. Anything that lists slots asks `Slots.list`, never `slot_definitions`.
+  *"in Exit Lane habe ich zwei Basebinds. Und alle diese Baseballs sollen auch in dem Template verfügbar sein …
+  Per Default werden aber alle durchgereicht."* (Max, 2026-12-05)
+
 - A slot anchor means an object, not a spot. When the player moves that object, the anchor follows it at Stitch,
   and the player is told. It follows only where it is clear which object is meant (all lost anchors of one kind
   fit again after the same shift, or one lost anchor has one candidate); otherwise the row asks for a new anchor.
@@ -277,11 +285,16 @@ lists them).
 - One click never takes something out of the World. Deleting a slot asks first, in its own row (Delete / Cancel,
   the count of instances that lose what fills it), no pop-up; the question ends with the window's content.
   *"aus Versehen mit einem Klicken Slot gelöscht. Da hätte ich gerne eine Confirmation."* (Max, 2026-12-02)
-- A slot's number is only its place in the list. Moving a slot (the arrows on its row) or deleting one before it
+- A slot's number is only its place in the list. Moving a slot or deleting one before it
   carries everything filed under its number along: anchor, preview, what each instance and each template fills
   into it, its changes. A move changes nothing in the World. A name the player gave stays; only a name never
   given ("Slot 3") follows the number. *"Handles an den Slot, dass ich die reordern kann. Und Renaming für Slots
   auch."* (Max, 2026-12-02)
+- A slot is moved by dragging the grip on its row, over any number of places: it leaves its place and the slots
+  between close up (`Slots.move` inserts, it does not swap two slots). Factorio drags only whole windows, so each
+  grip is a small window laid over its row (`layout_slot_grips` in `ui.lua`), says while dragged where the slot
+  will go, and drops when it rests. *"Ich muss die Spots reordern können auf … drag and drop handle."*
+  (Max, 2026-12-05)
 
 ## When Max names one oddity
 
