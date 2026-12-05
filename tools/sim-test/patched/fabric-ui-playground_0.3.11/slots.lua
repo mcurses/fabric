@@ -272,7 +272,8 @@ function M.configure(t,count,eligible)
   t.slot_eligible=eligible or false
   local function prune(refs)
     for _,ref in ipairs(refs or {}) do if ref.template_id==t.id then
-      for i in pairs(ref.slot_assignments or {}) do if i>count then ref.slot_assignments[i]=nil end end
+      -- Only number keys are t's own slots; 'r<ref>.<key>' is a slot passed on from one of its references.
+      for i in pairs(ref.slot_assignments or {}) do if type(i)=='number' and i>count then ref.slot_assignments[i]=nil end end
     end end
   end
   for _,host in ipairs(runtime().catalog()) do prune(host.children);prune(host.committed_refs) end
@@ -304,7 +305,7 @@ local function renumber_uses(t,map)
     for _,ref in ipairs(refs or {}) do if ref.template_id==t.id then
       if ref.slot_assignments then
         local next_assignments={}
-        for i,id in pairs(ref.slot_assignments) do local j=map(i);if j then next_assignments[j]=id end end
+        for i,id in pairs(ref.slot_assignments) do local j=own(i);if j then next_assignments[j]=id end end
         ref.slot_assignments=next_assignments
       end
       for _,change in ipairs(ref.patches or {}) do if type(change.slot)=='number' and change.slot>0 then change.slot=map(change.slot) end end
