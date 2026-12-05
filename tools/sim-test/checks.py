@@ -42,6 +42,11 @@ function __SIM.same(a,b)
 end
 """
 
+# Every instance against what its templates hold. An object missing on the map is fine when a change or "No room"
+# lists it, or when it yields to another template's object of the instance: where the two share ground, or where
+# two rail signals guard the same rail end and the game lets only one stand (The Grid's beside Provider block's in
+# Instance 4 of Max's save). The World composes an instance's templates in order and a later one takes the ground,
+# as the player builds over the base grid in the Template Library. (The code is sent as one line: no Lua comments.)
 WORLD = r"""
 local R=__SIM_R;local db=R.store();local sf=db.world_surface;local out={}
 for ci,cell in ipairs(db.cells or {}) do
@@ -55,10 +60,22 @@ for ci,cell in ipairs(db.cells or {}) do
   for _,ref in ipairs(cell.items or {}) do if not ref.neighbor and not ref.neighbor_group and not ref.preview_only then
     for _,e in ipairs(R.reference_snapshot(cell,ref).entities or {}) do own[#own+1]={ref=ref,e=e,r=reach(e.name)} end
   end end
+  local signal={['rail-signal']=true,['rail-chain-signal']=true}
   local function yields(ref,e)
     local r=reach(e.name)
     for _,o in ipairs(own) do if o.ref~=ref and math.abs(o.e.position.x-e.position.x)<r+o.r-0.01
       and math.abs(o.e.position.y-e.position.y)<r+o.r-0.01 then return true end end
+    local kind=prototypes.entity[e.name] and prototypes.entity[e.name].type
+    if not signal[kind] then return false end
+    local p={x=cell.center.x+e.position.x,y=cell.center.y+e.position.y}
+    if sf.can_place_entity{name=e.name,position=p,direction=e.direction,force='player',
+      build_check_type=defines.build_check_type.manual} then return false end
+    for _,o in ipairs(own) do
+      local ok=prototypes.entity[o.e.name]
+      if o.ref~=ref and ok and signal[ok.type] and math.abs(o.e.position.x-e.position.x)<=2.5
+        and math.abs(o.e.position.y-e.position.y)<=2.5
+        and sf.find_entity(o.e.name,{cell.center.x+o.e.position.x,cell.center.y+o.e.position.y}) then return true end
+    end
   end
   for _,ref in ipairs(cell.items or {}) do if not ref.neighbor and not ref.neighbor_group and not ref.preview_only then
     for _,e in ipairs(R.reference_snapshot(cell,ref).entities or {}) do
