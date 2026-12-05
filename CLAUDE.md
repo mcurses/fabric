@@ -244,7 +244,7 @@ lists them).
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip. A click while Fabric builds or is stopped says so at the cursor and brings the
   stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
-  stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint").
+  stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint"; "Apply placement" until both offsets are numbers).
   A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
   is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open; "+ New Category" while its pop-up is open). A name that only opens
   something when there is something (a slot's name with patches) is clickable only then. A button whose check
