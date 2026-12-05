@@ -246,7 +246,7 @@ lists them).
   stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
   stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint").
   A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
-  is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open). A name that only opens
+  is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open; "+ New Category" while its pop-up is open). A name that only opens
   something when there is something (a slot's name with patches) is clickable only then. A button whose check
   is known before the click runs it then: "Unlink" is grey with the reason when another placement shares a
   position, instead of a stop. *"well if you find bugs, fix them, without additional confirmation from me"*
