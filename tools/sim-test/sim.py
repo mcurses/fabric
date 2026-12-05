@@ -620,6 +620,9 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                     elif kind == "text":
                         argument = rng.choice(["Sim template", "x", "", "Trash sender", "ä/#[item=iron-plate]"])
                         what = f"type {argument!r} into {label(e)}"
+                    elif kind == "drag":
+                        argument = {"x": 400, "y": rng.randint(0, 2000)}
+                        what = f'drag {label(e)} to y {argument["y"]}'
                     else:
                         what = ("tick " if kind == "check" else "click ") + label(e)
                     outcome = gesture(sim, kind, e["i"], argument)

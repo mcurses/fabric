@@ -59,6 +59,7 @@ local function describe(element, depth)
   record.gesture = GESTURE[kind]
   if tags.fabric_ui_row then record.gesture = 'click'; record.row = 'instance row' end
   if tags.override_change then record.gesture = 'click'; record.row = 'change row' end
+  if tags.fabric_slot_grip then record.gesture = 'drag'; record.row = 'slot grip' end
   if tags.action and not record.gesture then record.gesture = 'click' end -- labels can be buttons too
   if tags.preview_slot or tags.preview_create or tags.preview_template or tags.preview_anchor ~= nil then
     record.hover = true
