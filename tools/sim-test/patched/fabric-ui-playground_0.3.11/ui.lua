@@ -369,11 +369,13 @@ local function create_row(player,item,state)
         local active=slot.active
         if not active then names={slot.anchor and 'Commit or reselect the source anchor' or 'Select an anchor in the source template'};ids={0};selected=1 end
         if editing then
-          local filled=assignment~=nil;local passed=not filled and Slots.passed(item,i)
+          local filled=assignment~=nil;local context=item.preview_only
+          local passed=not filled and not context and Slots.passed(item,i)
           local owner=state.parent_template.name
-          local pass=line.add{type='sprite-button',name='pass',sprite='utility/export_slot',style='tool_button',toggled=passed,enabled=not filled,
+          local pass=line.add{type='sprite-button',name='pass',sprite='utility/export_slot',style='tool_button',toggled=passed,enabled=not filled and not context,
             tags={action='slot_pass',id=item.id,slot=i},
-            tooltip=filled and ('Filled here, so whoever uses '..owner..' cannot choose it. Empty it to pass it on.')
+            tooltip=context and (host.name..' is only context here, so its slots are not passed on. Make it part of '..owner..' to pass them on.')
+              or filled and ('Filled here, so whoever uses '..owner..' cannot choose it. Empty it to pass it on.')
               or passed and ('Passed on: every instance of '..owner..' can fill this slot.\nClick to keep it inside '..owner..'. After Stitch, instances that filled it lose what they put there.')
               or ('Kept inside '..owner..': its instances do not see it.\nClick to pass it on.')}
           pass.style.size=28

@@ -273,7 +273,8 @@ lists them).
   in it, listed under "From Bay spine 1/2". Every slot is passed on by default; a switch on the slot's line in the
   template editor keeps one inside (`slots_kept` on the reference, an edit until Stitch). A slot the template fills
   itself is not passed on. A passed fill goes down into the reference it belongs to (`Slots.split`), so it turns
-  and mirrors with that reference. Anything that lists slots asks `Slots.list`, never `slot_definitions`.
+  and mirrors with that reference. Anything that lists slots asks `Slots.list`, never `slot_definitions`. A reference that is only context is not in the World and passes nothing on: its switch is
+  greyed out with that reason (the fuzz clicked it with no effect).
   *"in Exit Lane habe ich zwei Basebinds. Und alle diese Baseballs sollen auch in dem Template verfügbar sein …
   Per Default werden aber alle durchgereicht."* (Max, 2026-12-05)
 
