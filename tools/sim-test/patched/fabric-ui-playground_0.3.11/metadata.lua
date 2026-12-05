@@ -34,7 +34,7 @@ function M.show(player,state,creating)
   local selected=1
   for i,name in ipairs(categories) do if name==template.category then selected=i end end
   panel.add{type="drop-down",name="category",items=categories,selected_index=selected}.style.width=348
-  panel.add{type="button",caption="+ New Category",tags={action="category_new"}}.style.width=348
+  panel.add{type="button",name="category_new",caption="+ New Category",tags={action="category_new"}}.style.width=348
   if creating then
     panel.add{type="checkbox",name="origin_template",caption="Origin Template",state=false,
       tooltip="Defines a layout and can be shown as an underlay. It is not an inherited reference."}
@@ -69,6 +69,14 @@ function M.layout(player)
   panel.sizes.cell_height.enabled=not origin
   if origin then panel.sizes.cell_width.text=tostring(origin.width);panel.sizes.cell_height.text=tostring(origin.height) end
 end
+-- While the New Category pop-up is open, its button is grey and says so: a second click opened it again unchanged.
+local function category_button(player,open)
+  local editor=player.gui.screen[M.name]
+  local button=editor and editor.category_new
+  if not button then return end
+  button.enabled=not open
+  button.tooltip=open and "New Category is open beside this window." or ""
+end
 function M.new_category(player)
   destroy(player,M.category_name)
   local panel=player.gui.screen.add{type="frame",name=M.category_name,direction="vertical"}
@@ -77,8 +85,9 @@ function M.new_category(player)
   panel.add{type="textfield",name="category_name",text=""}.style.width=288
   panel.add{type="button",caption="Create Category",tags={action="category_create"}}.style.width=288
   panel.auto_center=true;components.beside(player,panel,420); panel.category_name.focus()
+  category_button(player,true)
 end
-function M.close_category(player) destroy(player,M.category_name) end
+function M.close_category(player) destroy(player,M.category_name);category_button(player,false) end
 function M.create_category(player,state)
   local panel=player.gui.screen[M.category_name]
   local editor=player.gui.screen[M.name]
