@@ -362,7 +362,7 @@ local function create_row(player,item,state)
     remove.style.width=16
     remove.style.height=28
     remove.visible=not item.neighbor and not item.origin
-    if item.placement_draft then name.style.font_color={1,.75,.25};name.tooltip='Not added yet · drag to choose priority';remove.tags={action='placement_close'} end
+    if item.placement_draft then name.style.font_color={1,.75,.25};name.tooltip='Not added yet · click to see where it lands · drag to choose priority';remove.tags={action='placement_close'} end
     if item.neighbor then name.style.font_color={0.55,0.8,1};name.tooltip="Neighbor contribution · built only where this instance has room, whatever the order" end
     local function enable_hover(element)
       element.raise_hover_events=true

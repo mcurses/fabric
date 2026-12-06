@@ -377,6 +377,30 @@ function M.restore_preview(player,state)
     restore_camera(player,draft)
   end
 end
+-- A click on the row of the reference not added yet shows where it lands: the dialog comes forward, the preview is
+-- switched on and the camera goes to the landing spot. Without a template chosen, it says what is missing.
+function M.locate(player,state)
+  local draft=state.placement;local panel=player.gui.screen[M.name]
+  if not draft then return end
+  if panel and panel.valid then panel.bring_to_front() end
+  if not draft.template then player.print('[Fabric] Not added yet: choose its template in the dialog first.');return end
+  if not draft.preview_enabled and panel then
+    draft.preview_enabled=true
+    for _,child in ipairs(panel.children) do
+      local eye=child.preview
+      if eye and eye.valid then eye.toggled=true;eye.tooltip='The placement preview is shown. Click to hide it.' end
+    end
+  end
+  local target=draft.parent and draft.parent.area or draft.cell
+  local preset=panel and (draft.template.position_presets or {})[panel.position_picker.selected_index]
+  if target and preset then
+    local o=draft.offset or {x=0,y=0}
+    world.focus_position(player,draft.surface or player.surface,{x=target.center.x+preset.x+o.x,y=target.center.y+preset.y+o.y})
+  elseif not preset then
+    player.print('[Fabric] Not added yet: "Place freely" puts '..draft.template.name..' at the cursor; click "Place freely" in the dialog.')
+  end
+  M.restore_preview(player,state)
+end
 function M.positions(player,state)
   local old=player.gui.screen.fabric_position_picker;if old then old.destroy();M.restore_preview(player,state);return end
   local draft=state.placement;if not draft or not draft.template then return end

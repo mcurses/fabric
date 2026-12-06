@@ -444,7 +444,7 @@ handle_click=function(e)
       local el=e.element
       while el and el.valid do
         if el.tags.fabric_ui_row and e.element.name~='grip' then
-          if s.placement and el.tags.id==placement.draft_id then return end
+          if s.placement and el.tags.id==placement.draft_id then placement.locate(p,s);return end
           s.review_slot=nil;s.reviewing_parent=nil;world.focus(p,s,el.tags.id);review.show(p,s,el.tags.id);return
         elseif el.tags.override_change then review.preview(p,s,el.tags.id,el.tags.change,true);return
         elseif el.name==ui.root then ui.raise_rows(p,s);return end
