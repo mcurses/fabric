@@ -271,8 +271,9 @@ local function keyed(ignore)
 end
 local function ignored(ignore, actual) return ignore ~= nil and ignore[ident(actual)] == true end
 
--- What stands in the way of this object here, as text; nil when nothing foreign does.
-local function in_the_way(surface, force, entity, center, ignore)
+-- What stands in the way of this object here, as text; nil when nothing foreign does. OUT, when given, receives
+-- the objects named, so a caller can say whose they are.
+local function in_the_way(surface, force, entity, center, ignore, out)
   ignore = keyed(ignore)
   local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
   local found, seen = {}, {}
@@ -283,7 +284,7 @@ local function in_the_way(surface, force, entity, center, ignore)
     local ghost = actual.type == 'entity-ghost'
     if ghost and actual.force.name == 'Fabric Preview' then return end
     local label = (ghost and 'a ghost of ' .. actual.ghost_name or actual.name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
-    if not seen[label] then seen[label] = true; found[#found + 1] = label end
+    if not seen[label] then seen[label] = true; found[#found + 1] = label; if out then out[#out + 1] = actual end end
   end
   -- By position alone the search finds whatever covers the spot (a roboport whose centre is two tiles away).
   for _, actual in ipairs(surface.find_entities_filtered{position = at}) do
@@ -327,9 +328,9 @@ M.in_the_way = in_the_way
 -- sharing ground, both on the rail layer, so in_the_way found nothing between The Grid's signal and Provider
 -- block's: "Build it now" was offered, and its paste would have replaced the standing signal. Not for a
 -- composition in progress, where a signal is refused while its own rail is not pasted yet.
-function M.in_the_way_now(surface, force, entity, center, ignore)
+function M.in_the_way_now(surface, force, entity, center, ignore, out)
   ignore = keyed(ignore)
-  local cause = in_the_way(surface, force, entity, center, ignore)
+  local cause = in_the_way(surface, force, entity, center, ignore, out)
   local kind = prototypes.entity[entity.name].type
   if cause or not (kind == 'rail-signal' or kind == 'rail-chain-signal') then return cause end
   local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
@@ -344,6 +345,7 @@ function M.in_the_way_now(surface, force, entity, center, ignore)
     if signal and #found < 2 and not ignored(ignore, actual) and not (ghost and actual.force.name == 'Fabric Preview')
       and not (actual.position.x == at.x and actual.position.y == at.y and actual.direction == (entity.direction or 0)) then
       found[#found + 1] = (ghost and 'a ghost of ' .. name or name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
+      if out then out[#out + 1] = actual end
     end
   end
   return found[1] and table.concat(found, ', ') or nil

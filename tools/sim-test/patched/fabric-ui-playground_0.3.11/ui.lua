@@ -462,6 +462,8 @@ function M.refresh_rows(player,state)
   local root=player.gui.screen[M.root]
   if not root then return end
   local wanted={}
+  -- Parts the robot plan of this instance waits on, per reference (listed as "Waits" in its changes).
+  local waits=state.workspace=='world' and state.camera_area and runtime.robot_wait_counts(state.camera_area) or {}
   for _, item in ipairs(visible_items(state)) do
     wanted[item.id]=true
     local row=player.gui.screen[row_name(item.id)]
@@ -480,8 +482,10 @@ function M.refresh_rows(player,state)
     -- Parts of a neighbour that have no room in this instance: the row shows the dot, its panel lists them.
     local refused=item.neighbor and state.workspace=='world' and state.camera_area
       and #runtime.neighbor_left(state.camera_area,type(item.neighbor)=='number' and item.neighbor or nil) or 0
+    local waiting=0
+    if item.neighbor_group then for _,member in ipairs(item.members or {}) do waiting=waiting+(waits[member.id] or 0) end else waiting=waits[item.id] or 0 end
     local label=player.gui.screen[row_name(item.id)].contents.item_name
-    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..((count>0 or refused>0) and "  [color=1,0.72,0.3]•[/color]" or "")
+    label.caption=item.name..(item.placement_draft and " [color=1,0.75,0.25](Draft)[/color]" or "")..(item.preview_only and " [color=0.55,0.8,1](context)[/color]" or "")..((count>0 or refused>0 or waiting>0) and "  [color=1,0.72,0.3]•[/color]" or "")
     local eye=row.contents.show;local built=row.contents.built;local member=row.contents.member;local t=state.parent_template
     if eye and built and member then
       -- Two display switches per reference in the template editor: shown or hidden, and built or ghosts. They take
@@ -538,7 +542,7 @@ function M.refresh_rows(player,state)
       row.contents.item_name.visible=true;row.contents.grip.visible=true
       row.contents.remove.visible=not item.neighbor and not item.origin
     end
-    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · built only where this instance has room\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(refused>0 and (" · "..refused..(refused==1 and " part has" or " parts have").." no room here") or "")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
+    label.tooltip=(item.neighbor and "Neighbor · cannot be removed · built only where this instance has room\n" or "")..item.name..(count>0 and (" · "..count.." patches") or " · No patches")..(refused>0 and (" · "..refused..(refused==1 and " part has" or " parts have").." no room here") or "")..(waiting>0 and (" · robots wait on "..waiting..(waiting==1 and " part" or " parts")..": its spot is taken") or "")..(item.preview_only and "\nContext: shown beside this template to see how things fit, not part of it" or "").."\nClick to locate and inspect"
   end
   for _, element in pairs(player.gui.screen.children) do
     if element.tags.fabric_ui_row and not wanted[element.tags.id] then element.destroy() end

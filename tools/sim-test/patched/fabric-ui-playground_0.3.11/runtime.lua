@@ -1381,6 +1381,107 @@ function M.no_room_cause(cell,c)
   if not c.left_out or not c.before then return nil end
   return Builder.in_the_way_now(M.store().world_surface,game.forces['player'],c.before,cell.center,{})
 end
+-- The parts an instance's robot plan waits on (no ghost could be placed, not even as a shift-paste), with what is
+-- in the way now and whose that is, read live. The instance lists them as "Waits" under the changes of the
+-- reference that wants them; nothing is removed for them, and their ghost is placed by itself once the spot is
+-- free. Max, 2026-12-06, on Instance 6 waiting on one rail signal: "if I click the edit instance window, will I know
+-- this right away? And is there an easy way to resolve it?"
+M.waits_on=RobotBuilder.waits_on
+function M.robot_waits_rev() local _,rev=RobotBuilder.waiting();return rev end
+function M.robot_wait_count(cell)
+  local waiting=RobotBuilder.waiting()
+  local n=0;for _ in pairs(cell and waiting[cell.id] or {}) do n=n+1 end
+  return n
+end
+local DIRECTION_WORDS={[0]='north','north-northeast','northeast','east-northeast','east','east-southeast','southeast',
+  'south-southeast','south','south-southwest','southwest','west-southwest','west','west-northwest','northwest','north-northwest'}
+-- Which reference of an instance placed each part of its plan, by plan key (the parts the World was composed of).
+local function plan_owners(cell_id)
+  local owners={}
+  for _,part in ipairs((M.store().world_generations or {})[cell_id] or {}) do
+    for _,e in ipairs(part.snapshot.entities or {}) do
+      local key=Builder.plan_key(e,part.center)
+      if owners[key]==nil and part.ref then owners[key]=part.ref end
+    end
+  end
+  return owners
+end
+local function ref_of(cell_id,ref_id)
+  local cell=M.store().cells[cell_id]
+  for _,ref in ipairs(cell and cell.items or {}) do if ref.id==ref_id then return ref,cell end end
+end
+-- Whose an object in the way is, in words: what the player can tell from it before he removes it.
+local function whose(actual,requests)
+  if actual.type=='entity-ghost' then return 'a ghost' end
+  if actual.force.name=='neutral' then return 'nature' end
+  if actual.force.name=='enemy' then return 'an enemy' end
+  local unit=actual.unit_number
+  local function built_for(cell_id,id)
+    local ref,cell=ref_of(cell_id,plan_owners(cell_id)[id])
+    return 'built by robots for '..(ref and M.ref_name(ref) or 'another part')..(cell and cell_id~=0 and (' of '..cell.name) or '')
+  end
+  for _,entry in pairs(unit and requests and requests.builds or {}) do
+    if entry.body and entry.body.valid and entry.body.unit_number==unit then return built_for(entry.cell,entry.id) end
+  end
+  -- What an open plan found already standing and counted as built (its receipts).
+  local work=RobotBuilder.work()
+  for cell_id,receipts in pairs(unit and work and work.build_receipts or {}) do
+    for id,body in pairs(receipts) do
+      if body.valid and body.unit_number==unit then return built_for(cell_id,id) end
+    end
+  end
+  for _,cell in ipairs(M.store().cells or {}) do
+    if cell and cell.observed and S.inside(actual.position,cell.bounds) then
+      for _,o in pairs(cell.observed) do if o.unit==unit then return 'part of '..cell.name end end
+    end
+  end
+  return 'placed by hand'
+end
+-- How many waiting parts each reference of the instance has, without reading the map: {[ref id]=n}.
+function M.robot_wait_counts(cell)
+  local waiting=RobotBuilder.waiting()
+  local ids=cell and waiting[cell.id]
+  if not (ids and next(ids)) then return {} end
+  local owners=plan_owners(cell.id)
+  local fallback
+  for _,ref in ipairs(cell.items or {}) do if ref.origin then fallback=ref.id end end
+  fallback=fallback or (cell.items[1] and cell.items[1].id)
+  local out={}
+  for id in pairs(ids) do local ref=owners[id] or fallback;if ref then out[ref]=(out[ref] or 0)+1 end end
+  return out
+end
+function M.robot_waits(cell)
+  local waiting,_,requests=RobotBuilder.waiting()
+  local ids=cell and waiting[cell.id]
+  if not (ids and next(ids) and requests) then return {} end
+  local db=M.store();local sf=db.world_surface;local force=game.forces[requests.force or 'player'] or game.forces['player']
+  local owners=plan_owners(cell.id)
+  local fallback
+  for _,ref in ipairs(cell.items or {}) do if ref.origin then fallback=ref.id end end
+  fallback=fallback or (cell.items[1] and cell.items[1].id)
+  local out={}
+  for id in pairs(ids) do
+    local entry=requests.builds[id]
+    if entry then
+      -- Trees, rocks and cliffs under it are marked for deconstruction; they never keep the ghost away.
+      local ignore={}
+      for _,n in ipairs(sf.find_entities_filtered{position=entry.position,radius=8,force='neutral',type={'tree','simple-entity','cliff','fish'}}) do ignore[n]=true end
+      local found={}
+      local ok,cause=pcall(Builder.in_the_way_now,sf,force,entry.spec,entry.center,ignore,found)
+      local obstacle
+      if ok and found[1] and found[1].valid then
+        local a=found[1]
+        local turn=a.type~='entity-ghost' and a.supports_direction and DIRECTION_WORDS[a.direction]
+        obstacle=(a.type=='entity-ghost' and a.ghost_name or a.name)..(turn and (' facing '..turn) or '')..' at ('..a.position.x..', '..a.position.y..'), '..whose(a,requests)
+          ..(found[2] and ' (and '..(#found-1)..' more)' or '')
+      elseif ok and cause then obstacle=cause end
+      local turn=prototypes.entity[entry.spec.name] and prototypes.entity[entry.spec.name].supports_direction and DIRECTION_WORDS[entry.spec.direction or 0]
+      out[#out+1]={id=id,name=entry.spec.name,position=S.copy(entry.position),facing=turn,ref=owners[id] or fallback,obstacle=obstacle}
+    end
+  end
+  table.sort(out,function(a,b) return a.id<b.id end)
+  return out
+end
 -- Where a selection of hand-built objects can be stitched: every template of the instance and what fills its slots.
 function M.hand_targets(cell)
   local out={}

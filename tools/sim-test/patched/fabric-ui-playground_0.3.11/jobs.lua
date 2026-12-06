@@ -80,7 +80,11 @@ function M.sweep_marks()
   end
   local kept={}
   for _,entry in ipairs(storage.fabric_left_marks) do
-    if entry.mark.valid then
+    if entry.mark.valid and entry.wait then
+      -- A part robots wait on: framed exactly as long as it waits. An object of its kind on its spot is no answer:
+      -- in Max's save the signal in the way was a rail signal turned the other way.
+      if R.waits_on(entry.wait.cell,entry.wait.id) then kept[#kept+1]=entry else entry.mark.destroy() end
+    elseif entry.mark.valid then
       local stands=false
       for _,actual in ipairs(surface.find_entities_filtered{position={entry.x,entry.y},name=entry.name}) do
         if actual.type~='entity-ghost' and actual.force.name=='player' then stands=true;break end

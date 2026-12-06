@@ -143,7 +143,27 @@ function M.show(player,state,id)
   -- instance is ever removed for them (Max, 2026-12-01); they are tried again whenever the instance is rendered.
   local refused=(not editing and source.neighbor and state.camera_area)
     and R.neighbor_left(state.camera_area,type(source.neighbor)=='number' and source.neighbor or nil) or {}
-  if #state.review_changes==0 and #refused==0 then list.add{type='label',caption='No changes'} end
+  local waits=(not editing and state.workspace=='world' and state.camera_area) and M.waits_for(state.camera_area,source) or {}
+  state.review_waits=waits
+  if #state.review_changes==0 and #refused==0 and #waits==0 then list.add{type='label',caption='No changes'} end
+  -- Parts the robot plan waits on: no ghost could be placed. The row says what is in the way now and offers the way
+  -- there; Fabric removes nothing for it, and the ghost is placed by itself once the spot is free.
+  for index,w in ipairs(waits) do
+    local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame'}
+    row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
+    local kind=row.add{type='label',caption='Waits',style='bold_label'}
+    kind.style.width=78;kind.style.font_color={1,0.63,0.1}
+    local what=w.name..(w.facing and (' facing '..w.facing) or '')
+    kind.tooltip='Robots build this '..what..' as soon as its spot is free. '
+      ..(w.obstacle and ('In the way now: '..w.obstacle..'. ') or 'The spot is free now: its ghost is placed within a second. ')
+      ..'Fabric removes nothing for it. Remove what is in the way and the ghost is placed by itself; until then the plan of this instance stays open.'
+    row.add{type='sprite',sprite='entity/'..w.name}.style.size=26
+    local why=row.add{type='label',caption=w.obstacle and ('[color=0.7,0.7,0.7]'..w.obstacle..'[/color]') or '[color=0.7,0.7,0.7]spot free, ghost coming[/color]',tooltip=kind.tooltip}
+    why.style.maximal_width=210;why.style.single_line=true
+    local gap=row.add{type='empty-widget'};gap.style.horizontally_stretchable=true
+    row.add{type='sprite-button',sprite='utility/gps_map_icon',style='tool_button',tags={action='wait_goto',index=index},
+      tooltip='Go there: show the spot where robots wait to build this '..w.name}
+  end
   for _,item in ipairs(refused) do
     local entry=item.entry
     local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame'}
@@ -254,6 +274,22 @@ function M.go_to(player,state,id,change)
   if not e or not cell then return end
   world.go_there(player,R.store().world_surface,{x=cell.center.x+e.position.x,y=cell.center.y+e.position.y})
   M.preview(player,state,id,change,false)
+end
+-- The waiting parts of an instance that belong to this row: a reference's own, or every neighbour's for the
+-- Neighbors row.
+function M.waits_for(cell,source)
+  local out={}
+  local neighbors={}
+  for _,ref in ipairs(cell.items or {}) do if ref.neighbor then neighbors[ref.id]=true end end
+  for _,w in ipairs(R.robot_waits(cell)) do
+    if (source.neighbor_group and neighbors[w.ref]) or (not source.neighbor_group and w.ref==source.id) then out[#out+1]=w end
+  end
+  return out
+end
+-- The "Go there" button of a "Waits" row.
+function M.wait_go_to(player,state,index)
+  local w=(state.review_waits or {})[index]
+  if w then world.go_there(player,R.store().world_surface,w.position) end
 end
 function M.neighbor_go_to(player,state,index)
   local entry=state.camera_area and (state.camera_area.neighbor_left or {})[index]

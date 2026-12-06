@@ -232,6 +232,17 @@ function M.instance_status(player,state)
     state.link_status_cell=link_cell and link_cell.id
     local text,why=runtime.links.status(link_cell)
     panel.linked.caption=text and ('[entity=roboport] '..text) or '';panel.linked.tooltip=why or '';panel.linked.visible=text~=nil
+    -- Parts the robot plan waits on are said here too, so the instance's status shows it before any window opens.
+    if not panel.waits then
+      local waits=panel.add{type='label',name='waits',caption='',index=3};waits.style.single_line=false;waits.style.maximal_width=220
+      waits.style.font_color={1,0.63,0.1};waits.visible=false
+    end
+    local n=link_cell and runtime.robot_wait_count(link_cell) or 0
+    panel.waits.caption=n>0 and ('[img=utility/warning_icon] Robots wait on '..n..(n==1 and ' part' or ' parts')..': see the changes list') or ''
+    panel.waits.tooltip=n>0 and ('No ghost could be placed for '..(n==1 and 'it' or 'them')..': something stands on '..(n==1 and 'its spot' or 'their spots')
+      ..'. Edit instance lists '..(n==1 and 'it' or 'them')..' as "Waits" under the changes of the template that wants '..(n==1 and 'it' or 'them')
+      ..', with what is in the way and "Go there". Fabric removes nothing for '..(n==1 and 'it' or 'them')..'; the ghost is placed by itself once the spot is free.') or ''
+    panel.waits.visible=n>0
   end
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}

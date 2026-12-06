@@ -103,6 +103,8 @@ local function order_build(requests,entry)
   ghost.tags=tags
   entry.ghost,entry.unit,entry.token=ghost,ghost.unit_number,tags[token_tag]
   entry.status,entry.issued_tick='requested_ghost',game.tick
+  -- No longer waiting: refused again later, it is said and framed again.
+  entry.misses,entry.reported,entry.framed=nil,nil,nil
   requests.ghost_units[entry.unit]=entry
 end
 
@@ -456,8 +458,20 @@ end
 
 -- A part whose ghost the game refuses even as a shift-paste (an enemy nest, an object the player built, another
 -- track) is never left out in silence: each is said once with a map link and what is in the way, and gets a red
--- frame until its ghost or the object stands. Fabric removes nothing for it; the request is retried every half
--- second, so the ghost appears by itself once the spot is free. (Max, 2026-12-06: parts were "silently gedroppt".)
+-- frame for as long as it waits (jobs.sweep_marks asks M.waits_on). Fabric removes nothing for it; the request is
+-- retried every half second, so the ghost appears by itself once the spot is free. Its instance lists it as
+-- "Waits" under its changes, with what is in the way now and "Go there". (Max, 2026-12-06: parts were "silently
+-- gedroppt"; "if I click the edit instance window, will I know this right away?")
+local function frame(entry)
+  local surface=game.surfaces[entry.surface]
+  if entry.framed or not surface then return end
+  entry.framed=true
+  local at=entry.position
+  storage.fabric_left_marks=storage.fabric_left_marks or {}
+  table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,ghost_ok=true,wait={cell=entry.cell,id=entry.id},
+    mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,
+      left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
+end
 local function report_waiting(entries)
   table.sort(entries,function(a,b) return a.id<b.id end)
   local surface=game.surfaces[entries[1].surface]
@@ -475,7 +489,7 @@ local function report_waiting(entries)
       for _,actual in ipairs(surface.find_entities_filtered{position=entry.position,radius=8,force='neutral',type={'tree','simple-entity','cliff','fish'}}) do
         ignore[actual]=true
       end
-      local ok,found=pcall(Builder.in_the_way,surface,force,entry.spec,entry.center,ignore)
+      local ok,found=pcall(Builder.in_the_way_now,surface,force,entry.spec,entry.center,ignore)
       cause=ok and found or 'the object it stands on is not built yet'
     end
     entry.cause=cause
@@ -486,17 +500,26 @@ local function report_waiting(entries)
       end
     end
     if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..cause..')' end
-    table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,ghost_ok=true,
-      mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
-        left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
+    frame(entry)
   end
   local n=#entries
   local text='[Fabric] '..n..(n==1 and ' part waits' or ' parts wait')..' for '..(n==1 and 'its' or 'their')
     ..' spot; no ghost could be placed, and Fabric removes nothing for '..(n==1 and 'it' or 'them')..': '
     ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
     ..(enemy and 'Clear the enemies there; ' or 'Clear the spot; ')
-    ..'the ghost is placed by itself as soon as the spot is free. Trees, rocks and cliffs are not on this list: where they are in the way, they are marked for deconstruction and the ghost stands.'
+    ..'the ghost is placed by itself as soon as the spot is free. The instance lists '..(n==1 and 'it' or 'them')..' as "Waits" under its changes. Trees, rocks and cliffs are not on this list: where they are in the way, they are marked for deconstruction and the ghost stands.'
   for _,player in pairs(force.players) do player.print(text) end
+end
+
+-- The parts each instance's robot plan waits on: no ghost could be placed, even as a shift-paste. Kept by M.await
+-- as {[cell]={[id]=true}}; waits_rev changes whenever the set does, so a window that lists them knows when to redraw.
+function M.waiting()
+  local requests=active()
+  return requests and requests.waiting or {},requests and requests.waits_rev or 0,requests
+end
+function M.waits_on(cell,id)
+  local requests=active()
+  return requests~=nil and requests.waiting~=nil and requests.waiting[cell]~=nil and requests.waiting[cell][id]==true
 end
 
 -- The ids of the open requests in order, sorted again only when a request was added or retired (requests.ids_rev).
@@ -638,6 +661,7 @@ function M.await(job,passive)
   local progress={construction_pending=0,deconstruction_pending=0,construction_completed=0,deconstruction_completed=0,obstructed=0}
   local blocked
   local waiting={}
+  local waits,waits_n={},0
   local ids=ordered_ids(requests)
   -- A key read within the last round (as many calls as it takes to read them all) is not read again.
   local budget={left=KEY_READS,oldest=game.tick-math.ceil(#ids/KEY_READS)*15}
@@ -702,7 +726,14 @@ function M.await(job,passive)
           progress.obstructed=progress.obstructed+1
           -- Refused twice (not only until its rail's ghost was placed in the same pass): said, with where and why.
           entry.misses=(entry.misses or 0)+1
-          if entry.misses>=2 and not entry.reported and entry.status~='awaiting_chart' then waiting[#waiting+1]=entry end
+          if entry.misses>=2 and entry.status~='awaiting_chart' then
+            -- Said once; framed while it waits (a save from before had a frame that expired after ten minutes).
+            if not entry.reported then waiting[#waiting+1]=entry else frame(entry) end
+            local cell=entry.cell or 0
+            waits[cell]=waits[cell] or {}
+            waits[cell][id]=true
+            waits_n=waits_n+1
+          end
         end
       end
     end
@@ -741,6 +772,20 @@ function M.await(job,passive)
     end
   end
   if waiting[1] then report_waiting(waiting) end
+  -- The set of waiting parts per instance; its revision changes only when the set does.
+  local same=true
+  for cell,ids_now in pairs(waits) do
+    local before=(requests.waiting or {})[cell]
+    for id in pairs(ids_now) do if not (before and before[id]) then same=false;break end end
+    if not same then break end
+  end
+  if same then
+    local before_n=0
+    for _,ids_before in pairs(requests.waiting or {}) do for _ in pairs(ids_before) do before_n=before_n+1 end end
+    same=before_n==waits_n
+  end
+  if not same then requests.waits_rev=(requests.waits_rev or 0)+1 end
+  requests.waiting=waits
   job.robot_progress=progress
   job.robot_conflict=blocked
   if blocked and not passive then error(blocked) end
@@ -750,7 +795,18 @@ function M.await(job,passive)
     return false
   end
   if progress.construction_pending>0 then
-    job.wait_reason=progress.obstructed>0 and 'Awaiting construction and clear footprints' or 'Awaiting construction robots and materials'
+    -- Which instance waits on how many parts, so the player knows where to look (its changes list names them).
+    local where={}
+    local cells=storage.fabric_snapshot and storage.fabric_snapshot.cells or {}
+    for cell,ids_now in pairs(waits) do
+      local n=0;for _ in pairs(ids_now) do n=n+1 end
+      local named=cell~=0 and cells[cell] and cells[cell].name
+      where[#where+1]={n=n,text=n..(n==1 and ' part' or ' parts')..' in '..(named or 'the land outside the instances')}
+    end
+    table.sort(where,function(a,b) return a.text<b.text end)
+    local list={};for i,w in ipairs(where) do list[i]=w.text end
+    job.wait_reason=waits_n>0 and ('Awaiting construction; robots wait for the spot of '..table.concat(list,', ')
+      ..': see "Waits" under the instance\'s changes') or 'Awaiting construction robots and materials'
     job.wait_phase='awaiting_construction'
     return false
   end

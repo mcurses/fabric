@@ -309,6 +309,15 @@ events.on_event(defines.events.on_tick,function(e)
         local drag=s.drag;s.drag=nil;if s.placement then s.placement.order=drag.preview;placement.restore_preview(p,s) else s.pending_order=drag end
         safe(p,function() ui.layout(p,s,nil,true) end)
       end
+      -- The parts robots wait on change without a change in the World (a ghost refused): the rows and the open list
+      -- are drawn again only when that set changed, which costs nothing while it stands still.
+      if e.tick%30==3 and s.workspace=='world' and s.camera_area and not s.drag and not s.pending_order and not s.placement then
+        local rev=R.robot_waits_rev()
+        if s.waits_rev~=rev then
+          s.waits_rev=rev
+          safe(p,function() if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected and p.gui.screen[review.panel_name] then review.show(p,s,s.override_selected) end end)
+        end
+      end
       if e.tick%6==0 and s.workspace=='world' and not s.drag and not s.pending_order and not s.placement and (s.world_dirty or s.world_dirty_cells) then
         safe(p,function() local cell=next_dirty_cell(p,s,e.tick);if not cell then return end;R.scan_patches({cell});if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end;hand.refresh(p,s) end)
       end
@@ -634,6 +643,8 @@ handle_click=function(e)
       if area and o then world.go_there(p,R.store().collection_surface,{x=area.center.x+o.position.x,y=area.center.y+o.position.y}) end
     elseif a=='neighbor_goto' then
       review.neighbor_go_to(p,s,t.index)
+    elseif a=='wait_goto' then
+      review.wait_go_to(p,s,t.index)
     elseif a=='apply_order' then
       local order=s.pending_order;s.pending_order=nil;s.drag=nil
       if s.pending_neighbors~=nil and s.camera_area then s.camera_area.neighbors_expanded=s.pending_neighbors;s.pending_neighbors=nil;if not s.camera_area.neighbors_expanded then R.collapse_neighbors(s.camera_area) end end
