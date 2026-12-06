@@ -144,9 +144,23 @@ function M.cybersyn2_controller_reason(entity)
   end
 end
 
+-- The fluid an object holds, in words ("it still holds 1200 water"), or nil when it holds none. Removed, by
+-- robots or at once, the fluid is lost with it.
+function M.fluid_held(entity)
+  -- An infinity pipe conjures its fluid, like an infinity chest its items: nothing is lost with it.
+  if entity.type == 'infinity-pipe' or entity.get_fluid_count() <= 0 then return nil end
+  local parts = {}
+  for name, amount in pairs(entity.get_fluid_contents()) do
+    if amount > 0 then parts[#parts + 1] = string.format('%d', math.floor(amount + 0.5)) .. ' ' .. name end
+  end
+  table.sort(parts)
+  return 'it still holds ' .. (parts[1] and table.concat(parts, ', ') or 'fluid')
+end
+
 function M.reason(entity)
   if not entity.can_be_destroyed() then return 'Factorio cannot safely destroy it' end
-  if entity.get_fluid_count() > 0 then return 'it still contains fluid' end
+  local fluid = M.fluid_held(entity)
+  if fluid then return fluid end
   if entity.type == 'inserter' and entity.held_stack.valid_for_read then return 'its hand contains items' end
   if entity.type == 'rocket-silo' and (entity.rocket or entity.crafting_progress > 0 or entity.rocket_parts > 0) then
     return 'its rocket is in progress'

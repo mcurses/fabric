@@ -120,7 +120,7 @@ local function blocker(e,going,bounds)
   if ghostly[e.type] then return nil end
   if not e.can_be_destroyed() then return 'Factorio cannot destroy it (a train stands on it)' end
   local reason=InstantRetirement.reason(e)
-  if reason and reason~='it still contains fluid' and reason~='its hand contains items' then return reason end
+  if reason and reason~=InstantRetirement.fluid_held(e) and reason~='its hand contains items' then return reason end
   local held=holds(e)
   if held then return 'it holds '..held end
   for _,connector in pairs(e.get_wire_connectors(false)) do

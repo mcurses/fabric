@@ -644,33 +644,11 @@ function M.settle_rails(pending, receipts)
   end
 end
 
-local removable = {
-  ['arithmetic-combinator'] = true,
-  ['assembling-machine'] = true,
-  ['constant-combinator'] = true,
-  ['container'] = true,
-  ['decider-combinator'] = true,
-  ['electric-pole'] = true,
-  ['furnace'] = true,
-  ['lamp'] = true,
-  ['logistic-container'] = true,
-  ['rail-chain-signal'] = true,
-  ['rail-signal'] = true,
-  ['selector-combinator'] = true,
-  ['splitter'] = true,
-  ['transport-belt'] = true,
-  ['underground-belt'] = true,
-  ['wall'] = true,
-}
-
 local function wire_key(a, a_id, b, b_id)
   local left, right = a .. ':' .. a_id, b .. ':' .. b_id
   return left < right and (left .. '>' .. right) or (right .. '>' .. left)
 end
 
-local native_removable={
-  inserter=true,['loader']=true,['loader-1x1']=true,['display-panel']=true,
-}
 local ground_rails={
   ['straight-rail']=true,['half-diagonal-rail']=true,['curved-rail-a']=true,['curved-rail-b']=true,
 }
@@ -743,27 +721,18 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   -- stored robots and items. Instant removal cannot meet that contract.
   local native_rail = native and native_rail_pieces[entity.name]
   local native_stop = native and entity.name == 'train-stop'
-  -- An infinity chest conjures its contents, so robots could never empty it: the robot plan removes it at once
-  -- (RobotBuilder.request_removal), and nothing is lost with it. Refused, a Stitch of Provider block (mall) that
-  -- deleted one stopped in robot mode (sim of Max's save, 2026-12-06).
-  local native_infinity = native and entity.type == 'infinity-container'
-  local native_policy = native and (native_removable[entity.type] or entity.name == 'roboport' or native_rail or native_stop or native_infinity)
-  local instant_policy, instant_rail
-  if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
+  local instant_rail
+  if instant then _, instant_rail = InstantRetirement.policy(entity) end
   if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
-  -- Instant build without a saved retirement destroys the object directly. Any kind may go that Factorio lets go
-  -- and that holds nothing: a list of kinds stopped a whole Stitch at the first storage tank (Max, 2026-11-29).
+  -- Any kind of object may go that the game lets go and that holds nothing, by robots, at once or named by the
+  -- player in Discard or Stitch; what holds something stops with what it holds (checked below). A list of kinds
+  -- stopped a whole Stitch at the first storage tank, at once (Max, 2026-11-29) and by robots (fuzz, 2026-12-06).
+  -- Robots carry items away into the network, so in robot mode only fluid, which would be lost, stops.
   local direct = not native and not instant
   if direct then
     if ground_rails[entity.name] and not entity.can_be_destroyed() then return 'a train occupies the rail' end
     local reason = InstantRetirement.reason(entity)
     if reason then return reason end
-  end
-  -- Named by the player in Discard or Stitch: any kind may go that Factorio lets go
-  -- and that holds nothing (checked below).
-  local named = explicit and entity.can_be_destroyed()
-  if not (removable[entity.type] or native_policy or instant_policy or direct or named) then
-    return 'its prototype has no verified Fabric deconstruction policy'
   end
   -- Removed directly, a ramp or support may go too when the rails resting on it go in the same step; that is
   -- checked against the whole removal (rests_on_kept) and they are destroyed first.
@@ -786,12 +755,17 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
     and not (direct and entity.type=='infinity-container') then
     for index = 1, entity.get_max_inventory_index() do
       local inventory = entity.get_inventory(index)
-      if inventory and not inventory.is_empty() then return 'its inventory still contains items' end
+      if inventory and not inventory.is_empty() then
+        local parts = {}
+        for _, item in ipairs(inventory.get_contents()) do
+          if #parts < 3 then parts[#parts + 1] = item.count .. ' ' .. item.name end
+        end
+        return 'it still holds ' .. (parts[1] and table.concat(parts, ', ') or 'items')
+      end
     end
   end
-  if (entity.type == 'assembling-machine' or entity.type == 'furnace') and entity.get_fluid_count() > 0 then
-    return 'it still contains fluid'
-  end
+  local fluid = InstantRetirement.fluid_held(entity)
+  if fluid then return fluid end
   if not native and (entity.type == 'transport-belt' or entity.type == 'splitter' or entity.type == 'underground-belt') then
     for index = 1, entity.get_max_transport_line_index() do
       if #entity.get_transport_line(index) > 0 then return 'its belt still contains items' end

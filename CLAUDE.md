@@ -325,8 +325,12 @@ lists them).
   another track crosses is refused for other rails and signals, which lie on the rail layer, not the object
   layer; the search for what is in the way missed them, and the stop offered only Retry. *"stuck again in latest
   save"* (Max, 2026-12-03)
-- Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
-  It keeps only what holds something, and the stop names that object and what it holds.
+- Instant build and robots alike remove any kind of object that holds nothing (an empty tank, chest, pipe), not
+  a list of kinds (`removal_blocker` in `builder.lua`). What holds something stops with that object and what it
+  holds named ("it still holds 1200 water"), with "Leave it there" beside Retry. Robots carry items into the
+  network, so in robot mode only fluid stops; at once, items stop too. Robot mode kept its own list of kinds, and
+  a Stitch stopped on an empty storage tank with "no verified Fabric deconstruction policy" (fuzz, seed 33).
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - Robots build what Instant build builds, links included: the Things links a template holds between its objects
   (a Cybersyn2 hub combinator and its stations) are recorded when the robot plan is made and made the moment both
   ends stand (`apply_links` in `robot_builder.lua`). One placed ghost per object drops every link, since the
