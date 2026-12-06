@@ -629,7 +629,7 @@ handle_click=function(e)
     elseif a=='overlap_goto' then
       local template=s.parent_template;local area=s.workspace=='collection' and template and template.area
       local o=area and (area.overlaps or {})[t.index]
-      if area and o then world.focus_position(p,R.store().collection_surface,{x=area.center.x+o.position.x,y=area.center.y+o.position.y}) end
+      if area and o then world.go_there(p,R.store().collection_surface,{x=area.center.x+o.position.x,y=area.center.y+o.position.y}) end
     elseif a=='neighbor_goto' then
       review.neighbor_go_to(p,s,t.index)
     elseif a=='apply_order' then

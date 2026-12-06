@@ -251,12 +251,12 @@ function M.go_to(player,state,id,change)
   local c=(state.review_changes or {})[change];local cell=state.camera_area
   local e=c and (c.after or c.before)
   if not e or not cell then return end
-  world.focus_position(player,R.store().world_surface,{x=cell.center.x+e.position.x,y=cell.center.y+e.position.y})
+  world.go_there(player,R.store().world_surface,{x=cell.center.x+e.position.x,y=cell.center.y+e.position.y})
   M.preview(player,state,id,change,false)
 end
 function M.neighbor_go_to(player,state,index)
   local entry=state.camera_area and (state.camera_area.neighbor_left or {})[index]
-  if entry then world.focus_position(player,R.store().world_surface,entry.position) end
+  if entry then world.go_there(player,R.store().world_surface,entry.position) end
 end
 function M.edit(player,state,id,change,action)
   local source,editing=source_for(state,id);if not source then return end

@@ -135,6 +135,14 @@ function M.focus_position(player,surface,position)
     player.set_controller{type=defines.controllers.remote,position=position,surface=surface}
   end
 end
+-- A "Go there" button always answers: the spot is ringed for two seconds, and when the view already stands on it
+-- the chat says so. A second click on the same row moved nothing and said nothing (fuzz).
+function M.go_there(player,surface,position)
+  local here=player.surface==surface and math.abs(player.position.x-position.x)<0.5 and math.abs(player.position.y-position.y)<0.5
+  rendering.draw_circle{color={1,0.63,0.1},radius=1.5,width=3,filled=false,target=position,surface=surface,players={player},time_to_live=120}
+  if here then player.print('[Fabric] Already there: the spot is in the middle of the screen, ringed in orange.');return end
+  M.focus_position(player,surface,position)
+end
 function M.focus(player,state,id)
   local demo=state.world_demo
   local group=demo and demo.groups[id]

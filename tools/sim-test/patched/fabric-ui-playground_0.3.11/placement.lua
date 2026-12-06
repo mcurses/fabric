@@ -395,7 +395,7 @@ function M.locate(player,state)
   local preset=panel and (draft.template.position_presets or {})[panel.position_picker.selected_index]
   if target and preset then
     local o=draft.offset or {x=0,y=0}
-    world.focus_position(player,draft.surface or player.surface,{x=target.center.x+preset.x+o.x,y=target.center.y+preset.y+o.y})
+    world.go_there(player,draft.surface or player.surface,{x=target.center.x+preset.x+o.x,y=target.center.y+preset.y+o.y})
   elseif not preset then
     player.print('[Fabric] Not added yet: "Place freely" puts '..draft.template.name..' at the cursor; click "Place freely" in the dialog.')
   end
