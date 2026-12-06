@@ -85,6 +85,10 @@ function M.sweep_marks()
       for _,actual in ipairs(surface.find_entities_filtered{position={entry.x,entry.y},name=entry.name}) do
         if actual.type~='entity-ghost' and actual.force.name=='player' then stands=true;break end
       end
+      -- A part that waited for its spot in robot mode: its reason is gone once its ghost stands.
+      if not stands and entry.ghost_ok then
+        stands=surface.find_entities_filtered{position={entry.x,entry.y},ghost_name=entry.name,force='player',limit=1}[1]~=nil
+      end
       if stands then entry.mark.destroy() else kept[#kept+1]=entry end
     end
   end

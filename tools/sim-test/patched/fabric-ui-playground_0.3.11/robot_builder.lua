@@ -422,11 +422,57 @@ function M.status(work,limit,cell,offset)
   return {by_state=counts,requests=page,request_total=total,offset=offset,recent=recent}
 end
 
+-- A part whose ghost the game refuses even as a shift-paste (an enemy nest, an object the player built, another
+-- track) is never left out in silence: each is said once with a map link and what is in the way, and gets a red
+-- frame until its ghost or the object stands. Fabric removes nothing for it; the request is retried every half
+-- second, so the ghost appears by itself once the spot is free. (Max, 2026-12-06: parts were "silently gedroppt".)
+local function report_waiting(entries)
+  table.sort(entries,function(a,b) return a.id<b.id end)
+  local surface=game.surfaces[entries[1].surface]
+  local force=game.forces[entries[1].force]
+  if not (surface and force) then return end
+  local list,enemy={},false
+  storage.fabric_left_marks=storage.fabric_left_marks or {}
+  for _,entry in ipairs(entries) do
+    entry.reported=true
+    local cause
+    if entry.status=='foreign_occupant' then cause='the same object already stands there and is not this instance\'s'
+    else
+      -- Nature is not what refuses a shift-paste: the cause named is what is left beside it.
+      local ignore={}
+      for _,actual in ipairs(surface.find_entities_filtered{position=entry.position,radius=8,force='neutral',type={'tree','simple-entity','cliff','fish'}}) do
+        ignore[actual]=true
+      end
+      local ok,found=pcall(Builder.in_the_way,surface,force,entry.spec,entry.center,ignore)
+      cause=ok and found or 'the object it stands on is not built yet'
+    end
+    entry.cause=cause
+    local at=entry.position
+    if not enemy then
+      for _,actual in ipairs(surface.find_entities_filtered{position=at,radius=4}) do
+        if actual.valid and force.is_enemy(actual.force) then enemy=true;break end
+      end
+    end
+    if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..cause..')' end
+    table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,ghost_ok=true,
+      mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
+        left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
+  end
+  local n=#entries
+  local text='[Fabric] '..n..(n==1 and ' part waits' or ' parts wait')..' for '..(n==1 and 'its' or 'their')
+    ..' spot; no ghost could be placed, and Fabric removes nothing for '..(n==1 and 'it' or 'them')..': '
+    ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
+    ..(enemy and 'Clear the enemies there; ' or 'Clear the spot; ')
+    ..'the ghost is placed by itself as soon as the spot is free. Trees, rocks and cliffs are not on this list: where they are in the way, they are marked for deconstruction and the ghost stands.'
+  for _,player in pairs(force.players) do player.print(text) end
+end
+
 function M.await(job,passive)
   local requests=job.robot_build
   if not requests then return true end
   local progress={construction_pending=0,deconstruction_pending=0,construction_completed=0,deconstruction_completed=0,obstructed=0}
   local blocked
+  local waiting={}
   local ids={}
   for id in pairs(requests.builds) do ids[#ids+1]=id end
   table.sort(ids)
@@ -463,7 +509,12 @@ function M.await(job,passive)
           order_build(requests,entry)
           entry.retry_tick=game.tick
         end
-        if not entry.ghost then progress.obstructed=progress.obstructed+1 end
+        if not entry.ghost then
+          progress.obstructed=progress.obstructed+1
+          -- Refused twice (not only until its rail's ghost was placed in the same pass): said, with where and why.
+          entry.misses=(entry.misses or 0)+1
+          if entry.misses>=2 and not entry.reported and entry.status~='awaiting_chart' then waiting[#waiting+1]=entry end
+        end
       end
     end
   end
@@ -484,6 +535,7 @@ function M.await(job,passive)
       end
     end
   end
+  if waiting[1] then report_waiting(waiting) end
   job.robot_progress=progress
   job.robot_conflict=blocked
   if blocked and not passive then error(blocked) end
@@ -521,6 +573,16 @@ function M.plan_units(work,cell)
   return built,removed
 end
 
+-- What the robots would do first: the trees, rocks and cliffs a robot ghost was placed over are marked for
+-- deconstruction (shift-paste); only those, under this ghost, are taken away.
+local nature={tree=true,['simple-entity']=true,cliff=true,fish=true}
+local function clear_marked_nature(ghost)
+  for _,actual in ipairs(ghost.surface.find_entities_filtered{area=ghost.bounding_box,force='neutral',to_be_deconstructed=true}) do
+    if actual.valid and nature[actual.type] then
+      if actual.type=='cliff' then actual.destroy{do_cliff_correction=true} else actual.destroy{raise_destroy=true} end
+    end
+  end
+end
 -- Sandbox only: fulfils every open request at once, in place of waiting for robots and materials, so that
 -- the open plans can finish and the build mode can change. Returns how many requests were fulfilled and how many
 -- could not be (their footprint is occupied, or the request is in conflict).
@@ -543,11 +605,19 @@ function M.complete_instantly(work)
       else left=left+1 end
     end
   end
+  -- Passes until nothing more stands: a plan is kept in no order, and an elevated rail revived before the rails it
+  -- joins is refused, so one pass stopped Instant build on a rail that the next pass builds (sim, 2026-12-06).
+  local pass,removals_left=0,left
+  repeat
+  pass=pass+1
+  local before=done
+  left=removals_left;work.instant_blocked=nil
   for _,entry in pairs(requests.builds) do
     if not (entry.body and not entry.ghost.valid) then
       if not entry.obsolete and not entry.conflict and not entry.ghost then order_build(requests,entry) end
       local body
       if not entry.obsolete and not entry.conflict and entry.ghost and entry.ghost.valid then
+        clear_marked_nature(entry.ghost)
         local _,revived=entry.ghost.revive{raise_revive=true}
         body=revived
       end
@@ -562,6 +632,7 @@ function M.complete_instantly(work)
       if body and body.valid then entry.body=body;entry.status='built';done=done+1 else left=left+1;work.instant_blocked=entry.id end
     end
   end
+  until left==0 or done==before or pass>=8
   return done,left
 end
 

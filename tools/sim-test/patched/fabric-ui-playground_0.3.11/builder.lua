@@ -245,14 +245,31 @@ function M.left_out(cell_id)
   return job and job.skipped and job.skipped[cell_id] or {}
 end
 
+-- A set of objects to pass over, keyed by what identifies an object. A LuaEntity is no table key: the same object
+-- found twice is two keys (a == b holds, t[a] finds nothing for b), so every set of objects to ignore ignored
+-- nothing, and in_the_way named trees beside the nest that really refused a part (sim, 2026-12-06).
+local function ident(actual)
+  return actual.unit_number and ('#' .. actual.unit_number) or (actual.name .. '@' .. actual.position.x .. ',' .. actual.position.y)
+end
+local function keyed(ignore)
+  if not ignore or ignore.keyed then return ignore end
+  local out = {keyed = true}
+  for k in pairs(ignore) do
+    if type(k) == 'string' then out[k] = true elseif k.valid then out[ident(k)] = true end
+  end
+  return out
+end
+local function ignored(ignore, actual) return ignore ~= nil and ignore[ident(actual)] == true end
+
 -- What stands in the way of this object here, as text; nil when nothing foreign does.
 local function in_the_way(surface, force, entity, center, ignore)
+  ignore = keyed(ignore)
   local at = {x = entity.position.x + center.x, y = entity.position.y + center.y}
   local found, seen = {}, {}
   local proto = prototypes.entity[entity.name]
   local rail = proto.type:find('rail', 1, true)
   local function note(actual)
-    if not actual.valid or #found >= 2 or (ignore and ignore[actual]) then return end
+    if not actual.valid or #found >= 2 or ignored(ignore, actual) then return end
     local ghost = actual.type == 'entity-ghost'
     if ghost and actual.force.name == 'Fabric Preview' then return end
     local label = (ghost and 'a ghost of ' .. actual.ghost_name or actual.name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
@@ -301,6 +318,7 @@ M.in_the_way = in_the_way
 -- block's: "Build it now" was offered, and its paste would have replaced the standing signal. Not for a
 -- composition in progress, where a signal is refused while its own rail is not pasted yet.
 function M.in_the_way_now(surface, force, entity, center, ignore)
+  ignore = keyed(ignore)
   local cause = in_the_way(surface, force, entity, center, ignore)
   local kind = prototypes.entity[entity.name].type
   if cause or not (kind == 'rail-signal' or kind == 'rail-chain-signal') then return cause end
@@ -313,7 +331,7 @@ function M.in_the_way_now(surface, force, entity, center, ignore)
     local ghost = actual.type == 'entity-ghost'
     local name = ghost and actual.ghost_name or actual.name
     local signal = prototypes.entity[name].type == 'rail-signal' or prototypes.entity[name].type == 'rail-chain-signal'
-    if signal and #found < 2 and not (ignore and ignore[actual]) and not (ghost and actual.force.name == 'Fabric Preview')
+    if signal and #found < 2 and not ignored(ignore, actual) and not (ghost and actual.force.name == 'Fabric Preview')
       and not (actual.position.x == at.x and actual.position.y == at.y) then
       found[#found + 1] = (ghost and 'a ghost of ' .. name or name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
     end

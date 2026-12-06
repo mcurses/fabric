@@ -208,8 +208,11 @@ function M.place(surface,force,snapshot,offset,clip,additive,ghost_only)
   end
   return result
 end
+-- A robot request is a shift-paste: trees, rocks and cliffs in the way are marked for deconstruction and the ghost
+-- stands anyway (build mode forced). What is not nature still refuses the ghost. A plain paste left out every part
+-- with a tree under it, and nothing said so (Max, 2026-12-06).
 function M.request_ghosts(surface,force,snapshot,offset)
-  return M.place(surface,force,snapshot,offset,nil,true,true)
+  return M.place(surface,force,snapshot,offset,nil,'forced',true)
 end
 function M.find(surface,e,offset)
   local p={x=e.position.x+offset.x,y=e.position.y+offset.y}
