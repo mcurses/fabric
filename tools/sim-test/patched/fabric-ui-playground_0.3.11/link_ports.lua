@@ -193,10 +193,11 @@ end
 local function db() return storage.fabric_snapshot end
 -- An instance is finished when its robot plan is closed and its floor laid: every part of it stands, and the
 -- grid's floor (floor.lua) is down. This decides when its own link retires; it does not decide which neighbour may
--- build the link (see `network` below).
+-- build the link (see `network` below). The floor is ordered only after the parts and a few hundred tiles at a time
+-- (floor.lua), so the link stays through it: the robots and the concrete that lay it come over the link, as they
+-- came for the parts, and the new square's own network may hold no robots of its own when the link goes.
 function M.finished(cell)
-  local work=RobotBuilder.work()
-  return cell.baseline~=nil and not (work and work.scopes and work.scopes[cell.id]) and not Floor.waiting(db(),cell)
+  return Floor.parts_stand(cell) and not Floor.waiting(db(),cell)
 end
 -- A placed link roboport is Fabric's own record: never read as part of a square (not a change, not "Placed by hand",
 -- never stitched into a template). S.capture asks this for every object it reads.
@@ -308,7 +309,8 @@ local function put(store,cell,link,choice,sf,force)
     return false,'water:'..choice.side,'[Fabric] '..cell.name..' has no link roboport: the spot of the '..choice.side..' link roboport at '..gps(store,p)..' is water.'
   end
   for _,e in ipairs(clear) do if e.valid then e.order_deconstruction(force) end end
-  if not sf.create_entity{name='entity-ghost',inner_name=mark.name,position=p,force=force} then
+  -- Raised, so that other mods (a ghost scanner that passes the network's wants on to the trains) learn of it at once.
+  if not sf.create_entity{name='entity-ghost',inner_name=mark.name,position=p,force=force,raise_built=true} then
     return false,'refused:'..choice.side,'[Fabric] '..cell.name..' has no link roboport yet: the game refused it at '..gps(store,p)..'.'
   end
   link.state='placed';link.name=mark.name;link.position=p;link.side=choice.side;link.neighbor=neighbor.id;link.reason=nil
