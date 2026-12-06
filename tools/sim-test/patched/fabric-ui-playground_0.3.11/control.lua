@@ -539,10 +539,16 @@ handle_click=function(e)
     elseif a=='toggle_underlay' then
       local template=s.parent_template
       if template then
-        template.show_underlay=template.show_underlay==false;R.underlay(p,template)
-        local on=template.show_underlay~=false
-        if e.element and e.element.valid then e.element.toggled=on;e.element.tooltip=ui.underlay_tooltip(on,template) end
-        ui.refresh_rows(p,s) -- a hidden row says whether its template stands here anyway, with the base grid
+        R.toggle_grid(p,template)
+        ui.refresh_rows(p,s) -- the grid row, and a hidden row says whether its template stands here anyway, with the base grid
+      end
+    elseif a=='grid_built' then
+      if s.parent_template then R.toggle_grid_built(p,s.parent_template);ui.refresh_rows(p,s) end
+    elseif a=='restore_grid' then
+      if s.parent_template then
+        local line=R.restore_grid(p,s.parent_template)
+        if line then p.print('[Fabric] '..line);pcall(function() p.create_local_flying_text{text=line,create_at_cursor=true} end) end
+        ui.refresh_rows(p,s)
       end
     elseif a=='template_changes' then
       if s.parent_template then s.reviewing_parent=true;review.edit(p,s,s.parent_template.id,nil,'edit_start') end

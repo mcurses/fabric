@@ -188,7 +188,7 @@ class Checks:
     # ---- the checks ---------------------------------------------------------------------------------------------
 
     def toggles_twice(self):
-        for action in ("toggle_underlay", "ref_toggle", "ref_built", "ref_member"):
+        for action in ("toggle_underlay", "grid_built", "ref_toggle", "ref_built", "ref_member"):
             for index in range(len(self.elements(action=action))):
                 self.snap("start")
                 tip = self.elements(action=action)[index].get("tooltip", "")[:60]

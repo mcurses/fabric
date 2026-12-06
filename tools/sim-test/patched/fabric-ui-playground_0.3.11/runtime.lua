@@ -336,19 +336,29 @@ function power_grid(player,area,placed)
     end
   end
   -- One hidden power source per electric network of the grid, so the grid supplies power as it would on the map.
-  local fed={}
+  -- Networks are told by their copper wires, not by electric_network_id: the game renews that id only a tick later,
+  -- and a pole put back by "Restore grid" would get a second source on a network that has one.
+  local source_at={}
   for _,e in pairs(area.origin_entities) do
-    if e.valid and e.name=='fabric-editor-power' then
-      local pole=sf.find_entities_filtered{type='electric-pole',position=e.position}[1]
-      if pole and pole.electric_network_id then fed[pole.electric_network_id]=true end
-    end
+    if e.valid and e.name=='fabric-editor-power' then source_at[e.position.x..','..e.position.y]=true end
   end
+  local seen={}
   for i=1,#placed do
-    local e=placed[i];local net=e.valid and e.type=='electric-pole' and e.electric_network_id
-    if net and not fed[net] then
-      fed[net]=true
-      local source=sf.create_entity{name='fabric-editor-power',position=e.position,force=player.force,raise_built=false}
-      if source then source.destructible=false;area.origin_entities[#area.origin_entities+1]=source end
+    local start=placed[i]
+    if start.valid and start.type=='electric-pole' and not seen[start.unit_number] then
+      local queue,fed={start},false;seen[start.unit_number]=true
+      while #queue>0 do
+        local pole=table.remove(queue)
+        if source_at[pole.position.x..','..pole.position.y] then fed=true end
+        for _,c in ipairs(pole.get_wire_connector(defines.wire_connector_id.pole_copper,true).connections) do
+          local other=c.target.owner
+          if other.valid and other.type=='electric-pole' and not seen[other.unit_number] then seen[other.unit_number]=true;queue[#queue+1]=other end
+        end
+      end
+      if not fed then
+        local source=sf.create_entity{name='fabric-editor-power',position=start.position,force=player.force,raise_built=false}
+        if source then source.destructible=false;area.origin_entities[#area.origin_entities+1]=source;source_at[start.position.x..','..start.position.y]=true end
+      end
     end
   end
 end

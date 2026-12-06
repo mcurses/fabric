@@ -46,7 +46,9 @@ local function slot_height(state)
   if t.is_origin then height=height+60+32*#runtime.links.edited(t) end -- the "Neighbour links" rows
   return height
 end
-local function list_top(state) return LIST_TOP+((state.workspace=="collection" or state.world_camera_mode) and 28 or 0)+(state.parent_template and 92 or 0)+slot_height(state) end
+-- The base grid's row above the references (M.grid_row): a frame of 40 and the gap after it.
+local function grid_height(state) local t=state.parent_template;return (t and t.origin_id and state.workspace=='collection') and 44 or 0 end
+local function list_top(state) return LIST_TOP+((state.workspace=="collection" or state.world_camera_mode) and 28 or 0)+(state.parent_template and 92 or 0)+slot_height(state)+grid_height(state) end
 local WINDOW_WIDTH, ROW_WIDTH, NAME_WIDTH = 420, 396, 272
 local icons = {
   ["Iron Plate Pickup"]="item/iron-plate",
@@ -419,6 +421,7 @@ end
 
 function M.refresh_summary(player,state)
   local root=player.gui.screen[M.root]
+  if root and state.parent_template then M.refresh_grid_row(root,state.parent_template) end
   if root and state.parent_template and root.editing_subject then
     local count=overrides.pending_count(state.parent_template)
     local subject=state.parent_template.name.." ("..(state.parent_template.category or "Base Grid")..")"
@@ -548,19 +551,61 @@ function M.refresh_rows(player,state)
   M.layout(player,state,nil,true)
 end
 
--- A toggle shows which state it is in: pressed in and named in its tooltip.
--- The base grid is named with what is part of it: a template made part of the grid stands under every template
--- on it, and a hidden reference to the same template does not hide it. Max saw Universal request standing in
--- Trash sender with its row hidden, not knowing it came with The Grid.
-function M.underlay_tooltip(on,t)
-  local origin,parts=nil,{};if t then origin,parts=runtime.base_grid_parts(t) end
-  local grid=origin and ('The base grid ('..origin.name..(parts[1] and (', with '..table.concat(parts,', ')) or '')..')') or 'The base grid'
-  return on and (grid..' and the previews under this template are shown. Click to hide them.') or (grid..' and the previews under this template are hidden. Click to show them.')
+-- The base grid under a template has its own row above the references, with a reference row's display switches
+-- and "Restore grid": shown or hidden, built or ghosts. It is named with what is part of it: a template made part
+-- of the grid stands under every template on it, and a hidden reference to the same template does not hide it.
+-- Max saw Universal request standing in Trash sender with its row hidden, not knowing it came with The Grid.
+-- *"Und restore Grid, eine zweite Grid Option in jedem Template, Edit Template Window. Show grid only as ghosts.
+-- Damit haben wir eine komplette Grid-Zeile, die mehrere Funktionen hat."* (Max, 2026-12-06)
+local function grid_name(t)
+  local origin,parts=runtime.base_grid_parts(t)
+  if not origin then return nil end
+  return origin.name..(parts[1] and (', with '..table.concat(parts,', ')) or ''),origin
+end
+function M.grid_row(root,t)
+  local name,origin=grid_name(t);if not origin then return end
+  local frame=components.reference_frame(root,{name='grid_row',direction='horizontal'})
+  frame.style.width=ROW_WIDTH;frame.style.height=40;frame.style.padding=4;frame.style.bottom_margin=4
+  local contents=frame.add{type='flow',name='contents',direction='horizontal'}
+  contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
+  local icon=contents.add{type='sprite',name='icon',sprite=origin.icon or 'item/blueprint'};icon.style.size=28;icon.style.stretch_image_to_widget_size=true
+  -- 388 inside the frame: the icon, three switches of 28 and four gaps of 4 leave 260 for the name.
+  local label=contents.add{type='label',name='grid_name',caption='Base grid · '..name,style='bold_label'}
+  label.style.width=260;label.style.height=28;label.style.single_line=true;label.style.vertical_align='center'
+  for _,b in ipairs{{'grid_show','fabric-ui-eye','toggle_underlay'},{'grid_built','utility/ghost_cursor','grid_built'},{'grid_restore','utility/reset','restore_grid'}} do
+    contents.add{type='sprite-button',name=b[1],sprite=b[2],style='tool_button',tags={action=b[3]}}.style.size=28
+  end
+  M.refresh_grid_row(root,t)
+end
+function M.refresh_grid_row(root,t)
+  local row=root.grid_row;if not (row and row.valid and t.origin_id) then return end
+  local c=row.contents;local name=grid_name(t);if not name then return end
+  local display=runtime.grid_display(t);local hidden=display=='hidden'
+  local own='It is not part of '..t.name..': Stitch stores nothing of it, and showing it is no change.'
+  c.grid_name.caption=(hidden and '[color=0.55,0.55,0.55]' or '')..'Base grid · '..name..(hidden and '[/color]' or '')
+  c.grid_name.tooltip='The base grid under '..t.name..': '..name..'. '..own
+  c.grid_show.sprite=hidden and 'utility/close_black' or 'fabric-ui-eye'
+  c.grid_show.tooltip=hidden and ('The base grid ('..name..') is hidden here. Click to show it.')
+    or ('The base grid ('..name..') is shown here. Click to hide it.')
+  c.grid_built.toggled=display=='built'
+  c.grid_built.tooltip=display=='built' and ('The base grid is really built here, with power and roboport range; you can remove its parts to build there. Click to show it as ghosts. '..own)
+    or ('The base grid is '..(hidden and 'hidden' or 'shown as ghosts')..' here. Click to build it here for real. '..own)
+  local state=runtime.grid_restorable(t)
+  local reason
+  if display~='built' then reason=hidden and 'The base grid is hidden here: there is nothing built to restore. Show it with the eye first.'
+    or 'The base grid is shown as ghosts here: there is nothing built to restore. Build it with the button beside this one first.'
+  elseif not state or state.missing==0 then reason='Nothing of the base grid is missing here.'
+  elseif state.free==0 then reason=state.missing..(state.missing==1 and ' part' or ' parts')..' of the base grid '..(state.missing==1 and 'is' or 'are')..' missing here, and none has room: your own objects or a reference stand there. Remove what stands there to make room.' end
+  c.grid_restore.enabled=reason==nil
+  c.grid_restore.tooltip=reason or ('Restore grid: builds again the '..state.missing..(state.missing==1 and ' part' or ' parts')..' of the base grid missing here, where the spot is free now'
+    ..(state.missing>state.free and not state.rail_back and (' ('..(state.missing-state.free)..' have no room)') or '')..'. Your own objects stay as they are; nothing of '..t.name..' changes.')
 end
 -- What a hidden reference row adds when its template stands here anyway, as part of the shown base grid.
 function M.grid_note(t,item)
   local origin=t and item.template_id and runtime.in_base_grid(t,item.template_id)
-  return origin and (', but it stands here anyway as part of the base grid ('..origin.name..'); the eye at the top of this window hides the base grid') or ''
+  if not origin then return '' end
+  return (t.grid_as=='ghost' and ', but it is shown here anyway as ghosts, as part of the base grid (' or ', but it stands here anyway as part of the base grid (')
+    ..origin.name..'); the eye on the Base grid row above hides the grid'
 end
 -- What the Edit window shows, so a button that would open the same thing can say it is open.
 function M.shows(kind,id) return kind..' '..tostring(id) end
@@ -579,8 +624,6 @@ function M.build(player, state)
   local actions={}
   if state.parent_template then
     actions[#actions+1]={name='usages',sprite='fabric-ui-map-white',tags={action='show_usages'},tooltip='Show Usages'}
-    local on=state.parent_template.show_underlay~=false
-    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},toggled=on,tooltip=M.underlay_tooltip(on,state.parent_template)}
   elseif state.camera_area then
     actions[#actions+1]={name='neighbors',sprite='fabric-ui-neighbors-white',tags={action='toggle_neighbors'},tooltip='Group or expand neighbors'}
   end
@@ -737,6 +780,7 @@ function M.build(player, state)
       grip.style.width=16;grip.style.height=28;grip.style.margin=0;grip.drag_target=frame
       local where=frame.add{type='label',name='where',style='bold_label',visible=false};where.style.left_margin=4
     end end
+    if t.origin_id and state.workspace=='collection' then M.grid_row(root,t) end
     local section=root.add{type="label",caption="References",style="caption_label"}
     section.style.height=24
   end

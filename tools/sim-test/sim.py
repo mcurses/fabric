@@ -462,7 +462,7 @@ def comparable(view, state):
 EDITS_OWN = {"edit_discard", "edit_checkout", "edit_bind_blueprint", "edit_refresh_blueprint", "change_reset",
              "patch_accept", "patch_commit", "patch_discard", "cleanup_templates", "hand_stitch"}
 # Gestures that only show, open, close or choose: the World must stay exactly as it was.
-DISPLAY_ONLY = {"toggle_underlay", "ref_toggle", "ref_built", "library_select", "library_close", "tab_close",
+DISPLAY_ONLY = {"toggle_underlay", "grid_built", "restore_grid", "ref_toggle", "ref_built", "library_select", "library_close", "tab_close",
                 "show_usages", "usages_close", "usage_focus", "metadata_open", "metadata_close", "template_changes",
                 "tune", "tuning", "tuning_target", "fabric_controls_close", "placement_picker", "placement_search",
                 "placement_position", "placement_positions", "placement_position_pick", "placement_toggle_preview",
