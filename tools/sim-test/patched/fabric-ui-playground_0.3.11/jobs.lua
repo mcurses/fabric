@@ -108,7 +108,7 @@ end
 -- The ways on from stopped work. Built anew at every stop (the reason, and with it the ways out, may differ from
 -- the stop before) and whenever a panel lacks them: a panel that comes out of a save was built by the version that
 -- stopped, and offered only Retry where this one offers "Leave it out" too.
-local STOP_BUTTONS_REV=2
+local STOP_BUTTONS_REV=3
 function M.stop_buttons(panel,job)
   if panel.job_buttons then panel.job_buttons.destroy() end
   local buttons=panel.add{type='flow',name='job_buttons',direction='horizontal',tags={rev=STOP_BUTTONS_REV}}
@@ -120,6 +120,11 @@ function M.stop_buttons(panel,job)
     if kept then
       buttons.add{type='button',caption='Leave it there',tags={action='job_leave'},
         tooltip='Go on without removing '..kept..' (and whatever else of this step cannot be removed). It stays in the World as it is; everything else is still done.'}
+      -- A world edit that has not started yet can still be dropped as if it had never been asked for.
+      if job.cancelable then
+        buttons.add{type='button',caption='Cancel',tags={action='job_cancel'},
+          tooltip='Do not make this change: nothing was removed yet, and everything stays as it was.'}
+      end
     elseif job.error:find('Fabric could not place',1,true) or job.error:find('Fabric could not build',1,true) then
       -- The same way on for what cannot be built: it is left out, listed with its spot, tried again later.
       buttons.add{type='button',caption='Leave it out',tags={action='job_leave'},
@@ -134,6 +139,45 @@ function M.refresh_stop_buttons(player)
   if not (job and job.error and panel and panel.valid) then return end
   local b=panel.job_buttons
   if not b or not b.tags or b.tags.rev~=STOP_BUTTONS_REV then M.stop_buttons(panel,job);M.keep_on_screen(player) end
+end
+-- Drops a world edit that has not started: nothing in the World changed. Returns what reject_unstarted_world_edit
+-- returned; only when both are true is the job gone.
+local function reject(player,job,rejected)
+  local unlink=job.action=='unlink_reference'
+  local cleaned,rolled_back=true,true
+  if not unlink then cleaned,rolled_back=pcall(R.reject_unstarted_world_edit,job) end
+  if not (cleaned and rolled_back) then return cleaned,rolled_back end
+  local request=job.request_key and storage.fabric_requests[job.request_key]
+  if request then
+    request.error=job.error
+    request.finished=game.tick
+    request.phase='preflight'
+  end
+  storage.fabric_job=nil
+  if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
+  if job.element and job.element.valid then
+    job.element.enabled=true
+    if job.caption then job.element.caption=job.caption end
+  end
+  local panel=player.gui.screen.fabric_loading
+  if panel then panel.destroy() end
+  local label=job.action=='slot_apply' and 'Slot change' or unlink and 'Unlink' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
+  local reason=M.plain(job.error):gsub('%. Use /fabric retry when ready%.$','.')
+  player.print('[Fabric] '..label..' '..(job.cancelled and 'cancelled' or 'rejected')..': '..reason..' Nothing was changed.')
+  if rejected then rejected(player,job) end
+  return true,true
+end
+-- "Cancel" on a stopped world edit that has not started.
+function M.cancel(player,rejected)
+  local job=storage.fabric_job
+  if not (job and job.error and job.cancelable) then return false end
+  job.cancelled=true
+  local cleaned,rolled_back=reject(player,job,rejected)
+  if not (cleaned and rolled_back) then
+    job.cancelled=nil
+    error('Fabric could not drop the change: '..tostring(rolled_back),0)
+  end
+  return true
 end
 function M.tick(dispatch,complete,rejected)
   local job=storage.fabric_job;if not job or job.error or job.command_failed then return end
@@ -214,34 +258,24 @@ function M.tick(dispatch,complete,rejected)
     job.error=tostring(err);job.executing=nil;job.in_task=nil;job.prepared=nil
     log('[Fabric job] '..job.error)
     local typed_slot=job.payload and job.payload.ref_id
+    job.cancelable=nil
     -- Unlink checks everything before it changes anything, so its refusal leaves nothing to clean up.
     local unlink=job.action=='unlink_reference'
     if unlink or job.world_transaction or job.slot_transaction or job.action=='placement_finish'
       or (job.action=='slot_apply' and typed_slot and #job.tasks==0) then
-      local cleaned,rolled_back=true,true
-      if not unlink then cleaned,rolled_back=pcall(R.reject_unstarted_world_edit,job) end
-      if cleaned and rolled_back then
-        local request=job.request_key and storage.fabric_requests[job.request_key]
-        if request then
-          request.error=job.error
-          request.finished=game.tick
-          request.phase='preflight'
+      -- An object the edit would have to remove and cannot (a Cybersyn2 station a train is still delivering to) is
+      -- no dead end: the step stops before it changes anything, with Retry, "Leave it there" and Cancel. Rejected
+      -- outright, the reference could not be removed while a train stood jammed on its way (fuzz, seed 29).
+      local tx=not unlink and (job.world_transaction or job.slot_transaction)
+      if tx and not tx.committed and not (tx.instant_retirement and tx.instant_retirement.started)
+        and job.error:match('Fabric kept (%S+) because') then
+        job.cancelable=true
+      else
+        local cleaned,rolled_back=reject(player,job,rejected)
+        if cleaned and rolled_back then return
+        elseif not cleaned then
+          log('[Fabric] Could not safely release the rejected world edit: '..tostring(rolled_back))
         end
-        storage.fabric_job=nil
-        if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
-        if job.element and job.element.valid then
-          job.element.enabled=true
-          if job.caption then job.element.caption=job.caption end
-        end
-        local panel=screen and screen.fabric_loading
-        if panel then panel.destroy() end
-        local label=job.action=='slot_apply' and 'Slot change' or unlink and 'Unlink' or (job.payload.action=='remove_confirm' and 'Template removal' or 'Template placement')
-        local reason=M.plain(job.error):gsub('%. Use /fabric retry when ready%.$','.')
-        player.print('[Fabric] '..label..' rejected: '..reason..' Nothing was changed.')
-        if rejected then rejected(player,job) end
-        return
-      elseif not cleaned then
-        log('[Fabric] Could not safely release the rejected world edit: '..tostring(rolled_back))
       end
     end
     player.print('[Fabric] Operation stopped: '..M.plain(job.error)..(job.command_failed and ' Press Dismiss on the Fabric progress panel (or use /fabric dismiss-failure) to release the queue.' or ' Press Retry on the Fabric progress panel (or use /fabric retry) to retry the saved step.'))
@@ -268,7 +302,7 @@ function M.tick(dispatch,complete,rejected)
       M.stop_buttons(panel,job)
     end
     if job.plan_only_ui and job.element and job.element.valid and job.element.type=='button' then
-      job.element.caption=job.command_failed and 'Stopped' or 'Stopped · /fabric retry'
+      job.element.caption=job.command_failed and 'Stopped' or 'Stopped · see the Fabric panel'
     end
   end
 end

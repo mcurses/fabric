@@ -191,7 +191,7 @@ function M.remember_placement(receipts, entities)
 end
 
 local function blocked(id, reason)
-  error('Fabric could not place ' .. id .. ' (' .. reason .. '). Clear its footprint and use /fabric retry to resume.')
+  error('Fabric could not place ' .. id .. ' (' .. reason .. '). Clear its footprint and press Retry, or leave it out.')
 end
 
 function M.ready_to_place(surface, force, task)
@@ -208,7 +208,7 @@ function M.ready_to_place(surface, force, task)
   task.chart_started = task.chart_started or game.tick
   if game.tick - task.chart_started > 300 then
     task.chart_started = nil
-    error('Fabric build site is waiting for charting. Use /fabric retry when the site is ready.')
+    error('Fabric build site is waiting for charting. Press Retry when the site is charted.')
   end
   local keys = {}
   for id in pairs(missing) do keys[#keys + 1] = id end
@@ -718,7 +718,9 @@ end
 -- removed. Such an object stays in the World as it is and is listed to the player when the work is done.
 local function left_in_place(id,reason)
   local job=storage.fabric_job
-  if not (reason and job and job.leave_at==job.index) then return false end
+  -- Once left there, an object stays left for the rest of the job: a world edit checks its removals in one step
+  -- and carries them out in a later one.
+  if not (reason and job and (job.leave_at==job.index or (job.left and job.left[id]))) then return false end
   job.left=job.left or {}
   if not job.left[id] then job.left[id]=tostring(reason) end
   return true
@@ -1037,7 +1039,7 @@ local function plan_removal(cell,plan,current,observed,sources,native,owns_remov
       local reason = not (cell.owners or {})[record.name .. '@' .. D.key(record)] and 'no record shows which template built it'
         or removal_blocker(target.entity,allowed_wires,native,owns_removal and owns_removal(target.entity),instant)
       if not left_in_place(id,reason) then
-        assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '. Use /fabric retry when ready.')
+        assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '.')
         local removal={id=id,entity=target.entity}
         if instant then
           removal.allowed_wires=allowed_wires
@@ -1058,7 +1060,7 @@ local function plan_removal(cell,plan,current,observed,sources,native,owns_remov
       if supports[removal.entity.name] and not removal.entity.minable and rests_on_kept(removal.entity,leaving) then
         local reason='an elevated rail that stays rests on it'
         if not left_in_place(removal.id,reason) then
-          error('Fabric kept '..removal.id..' because '..reason..'. Use /fabric retry when ready.')
+          error('Fabric kept '..removal.id..' because '..reason..'.')
         end
       else kept[#kept+1]=removal end
     end

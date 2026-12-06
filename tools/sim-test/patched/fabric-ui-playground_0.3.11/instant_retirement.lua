@@ -90,9 +90,26 @@ local function cybersyn2_query(query)
   return result.data,true
 end
 
+-- A delivery to or from the station that is still under way. Cybersyn2 keeps a completed or failed delivery for
+-- 15 minutes; counted as under way, every requester that had a delivery lately could not be removed (fuzz, seed 29:
+-- 195 failed and 1 running delivery on one stop). Returns the count, or nil with no answer from Cybersyn2.
 local function active_deliveries(node)
   local deliveries,checked=cybersyn2_query{type='deliveries',node_id=node}
-  return not checked or not deliveries or next(deliveries)~=nil
+  if not checked or not deliveries then return nil end
+  local n=0
+  for _,delivery in pairs(deliveries) do
+    if delivery.state~='completed' and delivery.state~='failed' then n=n+1 end
+  end
+  return n
+end
+
+local function deliveries_reason(node)
+  local n=active_deliveries(node)
+  if not n then return 'its Cybersyn2 deliveries cannot be read' end
+  if n>0 then
+    return n==1 and 'a Cybersyn2 train delivery to or from its station is under way'
+      or 'Cybersyn2 train deliveries to or from its station are under way ('..n..')'
+  end
 end
 
 function M.cybersyn2_controller_reason(entity)
@@ -114,7 +131,8 @@ function M.cybersyn2_controller_reason(entity)
     if mode~='station' then return 'its Cybersyn2 controller is not bound to a verified stop' end
     return
   end
-  if active_deliveries(controller.node_id) then return 'its Cybersyn2 station has ongoing deliveries' end
+  local busy=deliveries_reason(controller.node_id)
+  if busy then return busy end
   local nodes=cybersyn2_query{type='stops',ids={controller.node_id}}
   local node=nodes and nodes[1]
   if not (node and node.id==controller.node_id and node.entity and node.entity.valid
@@ -139,9 +157,10 @@ function M.reason(entity)
     end
     if script.active_mods.cybersyn2 then
       local node,checked=cybersyn2_query{type='stop',unit_number=entity.unit_number}
-      if not checked or (node and (node.entity~=entity or active_deliveries(node.id))) then
-        return 'its Cybersyn2 station cannot be safely retired'
-      end
+      if not checked then return 'its Cybersyn2 station cannot be read' end
+      if node and node.entity~=entity then return 'its Cybersyn2 station belongs to another stop' end
+      local busy=node and deliveries_reason(node.id)
+      if busy then return busy end
     end
   end
 end
@@ -233,7 +252,7 @@ function M.deliver(plan)
         stack.clear()
       else
         stack.count = count - delivered
-        error('Fabric kept the undelivered items in the retirement job. Use /fabric retry to deliver them.')
+        error('Fabric kept the undelivered items in the retirement job. Press Retry to deliver them.')
       end
     end
     stock.slot = stock.slot + 1

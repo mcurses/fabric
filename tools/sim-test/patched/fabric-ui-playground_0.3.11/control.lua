@@ -97,6 +97,16 @@ local function open_editor(p,s)
   if not R.store().attached then sandbox(p) end
   library.close(p);sync(p,s);ui.build(p,s);p.gui.screen[ui.root].bring_to_front();ui.raise_rows(p,s)
 end
+-- After a world edit was dropped before it started (refused, or "Cancel" on its stopped panel).
+local function job_rejected(player,job)
+  local s=storage.players[player.index]
+  local ref=job.payload and (job.payload.ref_id or job.payload.id)
+  if s and job.action=='placement_finish' then placement.close(player,s);refresh(player,s) end
+  if s and ref then
+    if s.pending_slots then s.pending_slots[ref]=nil end
+    safe(player,function() world.clear(s);refresh(player,s) end)
+  end
+end
 local function tick_job()
   if storage.fabric_job and not storage.fabric_job.error then jobs.tick(handle_click,function(p,job)
       for name in pairs(job.close_panels) do local panel=p.gui.screen[name];if panel then panel.destroy() end end
@@ -127,15 +137,7 @@ local function tick_job()
       refresh(p,s)
       if s.override_selected then review.show(p,s,s.override_selected) end
       commands_api.complete(job)
-    end,function(player,job)
-      local s=storage.players[player.index]
-      local ref=job.payload and (job.payload.ref_id or job.payload.id)
-      if s and job.action=='placement_finish' then placement.close(player,s);refresh(player,s) end
-      if s and ref then
-        if s.pending_slots then s.pending_slots[ref]=nil end
-        safe(player,function() world.clear(s);refresh(player,s) end)
-      end
-    end) end
+    end,job_rejected) end
 end
 script.on_init(function()
   storage.players={}
@@ -1014,7 +1016,7 @@ end
 job_button=function(e)
   local element=e.element
   local action=not e.command and element and element.valid and element.tags.action
-  if action~='job_dismiss' and action~='job_retry' and action~='job_leave' then return false end
+  if action~='job_dismiss' and action~='job_retry' and action~='job_leave' and action~='job_cancel' then return false end
   local player=game.get_player(e.player_index)
   local job=storage.fabric_job
   if not player then return true end
@@ -1022,6 +1024,10 @@ job_button=function(e)
   if not (player.admin or (job and job.player==player.index)) then player.print('[Fabric] Only an admin or the player who started this step can release it.');return true end
   safe(player,function()
     if action=='job_dismiss' then dismiss_failure()
+    elseif action=='job_cancel' then
+      jobs.cancel(player,job_rejected)
+      local s=storage.players[player.index]
+      if s then refresh(player,s) end
     else
       if action=='job_leave' and job and job.error and not job.command_failed then
         job.leave_at=job.index
