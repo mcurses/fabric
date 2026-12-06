@@ -222,6 +222,12 @@ lists them).
   actions, 6774 open robot requests and 174 robots. Fabric took about 8 ms of every tick, with spikes up to 50 ms and
   0.5 s on load. It now takes about 1.2 ms, with spikes up to 30 ms. *"rn its lagging again, latest save"*
   (Max, 2026-12-06)
+- A change in the World makes Fabric read again only the instance it lies in, and only when that instance's change
+  list is on screen (camera on it, its rows, review or "Placed by hand" open), half a second after the last change
+  there (`next_dirty_cell` in `control.lua`). Objects of another force (enemies, trees) and a closed window that
+  showed no object change nothing. Reading one instance costs 50 to 280 ms. In Max's save, every robot build and
+  every pentapod dying anywhere read all five instances, 0.7 to 1 s, every few seconds. *"latest save is
+  stuttering so bad its unplayable … framerate feels like 60 for .5s then 1s freeze"* (Max, 2026-12-06)
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
