@@ -36,6 +36,31 @@ local D=require('__fabric-ui-playground__/diff')
 local G=require('__fabric-ui-playground__/ghosts')
 function M.apply_tuning(player,state) end
 function M.count(item) local n=0;for _,c in ipairs(item.patches or {}) do if not c.slot then n=n+1 end end;return n end
+-- What changed among a template's references since Stitch, in words: the row of that change has no spot on the
+-- map to show, so it says it. A row without anything to show is no control (fuzz: a click on it did nothing).
+function M.reference_changes(t)
+  local function name(r) local x=r.template_id and R.template(r.template_id);return (x and x.name) or r.name or 'A reference' end
+  local function json(v) return helpers.table_to_json(v or {}) end
+  local old={};for _,r in ipairs(t.committed_refs or {}) do old[r.id]=r end
+  local now={};local out={}
+  for _,r in ipairs(t.children) do
+    now[r.id]=true;local o=old[r.id]
+    if not o then out[#out+1]=name(r)..' added'..(r.preview_only and ' as context' or '')
+    else
+      local what={}
+      if o.x~=r.x or o.y~=r.y then what[#what+1]='moved' end
+      if (o.direction or 0)~=(r.direction or 0) or (o.flip_horizontal or false)~=(r.flip_horizontal or false) then what[#what+1]='turned' end
+      if (o.preview_only or false)~=(r.preview_only or false) then what[#what+1]=r.preview_only and 'now context' or 'now part of it' end
+      if json(o.slot_assignments)~=json(r.slot_assignments) then what[#what+1]='slot choice' end
+      if R.wins_signature(o)~=R.wins_signature(r) then what[#what+1]='piece chosen' end
+      if json(o.slots_kept)~=json(r.slots_kept) then what[#what+1]='slots kept or passed on' end
+      if what[1] then out[#out+1]=name(r)..': '..table.concat(what,', ') end
+    end
+  end
+  for _,r in ipairs(t.committed_refs or {}) do if not now[r.id] then out[#out+1]=name(r)..' removed' end end
+  if not out[1] then out[1]='order changed' end
+  return table.concat(out,'; ')
+end
 function M.changes(t,force)
   if t.review_cache and not force then return t.review_cache end
   local current,observed=R.capture(t)
@@ -44,12 +69,18 @@ function M.changes(t,force)
   local changes
   if area and area.review_observed and observed then
     changes=D.compare(area.review_baseline,current,area.review_observed,observed)
+  elseif area and area.review_baseline then
+    -- After a re-render the objects are new, so they are matched by spot; but against the same reading of the
+    -- stored template the dirty check uses (area.baseline), never the stored snapshot itself: the game and other
+    -- mods write onto pasted objects (constant combinators came out emptied and marked "#instanced"), and Science Exporter
+    -- said "3 pending changes" while it had none (fuzz).
+    changes=D.compare(area.review_baseline,current)
   else
     changes=D.compare(t.snapshot,current)
   end
   local ref_change=#t.children~=#t.committed_refs
   for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) or R.wins_signature(old)~=R.wins_signature(r) or helpers.table_to_json(old.slots_kept or {})~=helpers.table_to_json(r.slots_kept or {}) then ref_change=true end end
-  if ref_change then changes[#changes+1]={kind='References',reference=true} end
+  if ref_change then changes[#changes+1]={kind='References',reference=true,what=M.reference_changes(t)} end
   -- A roboport marked or unmarked as neighbour link is one change each (link_ports.lua).
   for _,c in ipairs(R.links.changes(t)) do changes[#changes+1]=c end
   t.review_cache=changes
@@ -128,10 +159,18 @@ function M.show(player,state,id)
       tooltip='Go there: show the spot where this part has no room'}
   end
   for i,c in ipairs(state.review_changes) do
-    local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame',tags={override_change=true,id=id,change=i}}
+    -- A row is clicked to show its object on the map; a reference change has none, so its row says what changed
+    -- and is not clickable.
+    local row=list.add{type='frame',direction='horizontal',style='train_schedule_station_frame',
+      tags=not c.reference and {override_change=true,id=id,change=i} or {}}
     row.style.width=374;row.style.height=40;row.style.padding=4;row.style.vertical_align='center'
     local kind=row.add{type='label',caption=c.left_out and 'No room' or c.kind,style='bold_label'}
     kind.style.width=78
+    if c.reference then
+      local what=row.add{type='label',caption=c.what or ''};what.style.maximal_width=240;what.style.single_line=true
+      what.tooltip='Changed among the references since the last Stitch: '..(c.what or '')..'. Their rows in the Edit window show each one.'
+      kind.tooltip=what.tooltip
+    end
     -- A "No room" row: where it is, what is in the way now, and one button that builds the object once the spot is free.
     local no_room=c.left_out and not editing and state.camera_area
     local in_way=no_room and R.no_room_cause(state.camera_area,c)
