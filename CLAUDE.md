@@ -244,6 +244,15 @@ lists them).
 - Instant build clears nature and enemies from the whole land an instance's outward parts reach into, not only
   from under each part, and never inside an instance square. Existing saves are cleared once. *"da hatte die
   Bäume trotzdem stehen lassen und außen rum gebaut"* (Max, 2026-12-01)
+- With Instant build off, a robot request is a shift-paste: trees, rocks and cliffs under a part are marked for
+  deconstruction and its ghost stands (`S.request_ghosts`, build mode forced); nothing else is marked. A part still
+  refused (enemies, an object that is not nature) is said once in the chat with a map link and its cause, framed
+  red, and its ghost placed by itself when the spot is free. Switching Instant build on removes the marked nature
+  under each ghost and builds it, in passes until nothing more stands. The plain paste left out every part with a
+  tree under it, and only "Awaiting construction and clear footprints" said so. *"Wenn ich Instant Build aus habe,
+  dann kommt sowas hier. Stattdessen erwarte ich sowas wie so ein Shift-Paste, dass die Sachen, die im Weg sind,
+  für Deconstruction markiert werden, anstatt einfach Teile des Templates wegzulassen, die einfach silently
+  gedroppt werden."* (Max, 2026-12-06)
 - What a hint promises works. The cursor said "Rotate and flip like a blueprint" for a template that may only turn
   (rail signals, train stops); a mirrored paste was then refused and the whole placement closed. The hint now names
   only what works, and a refused paste keeps the template in the cursor with the reason. (Max, 2026-12-03:
@@ -359,6 +368,9 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   them in the right order. Test the entity's own `minable_flag` before refusing to remove one. Instant build
   that destroys directly removes the rails first and then what they rest on, and refuses a ramp only when a rail
   that stays rests on it; it refused every ramp, and adding a template stopped on one (fuzz, 2026-12-04).
+- A LuaEntity is no table key: the same object found twice is two different keys (`a == b` holds, `t[a]` finds
+  nothing for `b`). A set of objects is keyed by `unit_number` or name and position (`keyed` in `builder.lua`);
+  every ignore set passed to `in_the_way` had ignored nothing.
 - `find_entities_filtered{position=p}` finds what covers p; with `radius` it finds what is centred near p.
 - A second rail ghost on a spot that already has one is refused, while ghosts of signals and train stops stack.
 - A rail signal or train stop passes `can_place_entity` only when its rail stands. An inserter passes it on a spot
