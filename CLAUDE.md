@@ -275,20 +275,22 @@ lists them).
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
-- Robots get an instance's floor only once its parts stand (its robot plan closed), and never more than 400
-  tile ghosts wait in the whole World at a time; more are ordered as the robots lay them (`Floor.follow`,
-  `M.BUDGET` in `floor.lua`). A ghost scanner passes the network's wants on to the trains and lists at most 1000
-  ghosts, in no order: the 13 000 floor ghosts ordered at once in Instance 11 of Max's save filled that list
-  with concrete, the parts' items were never asked for, and the trains stood still. The budget is for the whole
-  World, not per network, because a scanner counts every ghost in its roboports' construction area, which
-  reaches far into the neighbouring squares; floors of several instances are therefore laid one after another.
-  Floor ghosts of an older version are taken back once (laid tiles stay) and ordered again by these rules
-  (`FLOOR_REV`). The link roboport stays until the floor stands: robots and concrete come over it. Every ghost
-  Fabric places for robots raises `script_raised_built`, so other mods learn of it at once; the scanner found
-  unraised ghosts only in its five-minute rescan. *"Wenn ich den Ghost Scanner angucke, der die Requests an
-  Cybersyn weiterleitet, dann steht ja immer so 300 Concrete und sonst nichts … Die meiste Zeit stehen die
-  Trains ruhig, obwohl das ganze Ding bei weitem noch nicht fertig ist"* (Max, 2026-12-06); *"well if you find
-  bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
+- Robots get an instance's floor only once its parts stand (its robot plan closed), and only while no robot
+  network that reaches its ground still has parts of an instance to build; then the floor is ordered whole, so the
+  trains bring it in few full deliveries (`Floor.follow` in `floor.lua`). A floor already ordered where parts are
+  still to be built is taken back (laid tiles stay) and ordered again once they stand. A ghost scanner passes the
+  network's wants on to the trains and lists at most 1000 ghosts, in no order: the 13 000 floor ghosts ordered at
+  once in Instance 11 of Max's save filled that list with concrete, the parts' items were never asked for, and the
+  trains stood still. Parts to build means an open robot plan with ghosts still standing; an open plan with
+  none holds nothing back. "Reaches" means the construction area, read at the square's centre, corners and edge
+  middles: a scanner counts every ghost in it, also deep in the neighbouring square. Never in small paced orders:
+  they make many small deliveries. The link roboport stays until the floor stands:
+  robots and concrete come over it. Every ghost Fabric places for robots raises `script_raised_built`, so other
+  mods learn of it at once; the scanner found unraised ghosts only in its five-minute rescan. *"Wenn ich den Ghost
+  Scanner angucke, der die Requests an Cybersyn weiterleitet, dann steht ja immer so 300 Concrete und sonst nichts
+  … Die meiste Zeit stehen die Trains ruhig, obwohl das ganze Ding bei weitem noch nicht fertig ist"*, *"a few
+  hundred floor at once, das legt doch mein Train Network lahm. Ich will doch so wenig wie möglich Trains haben.
+  Nicht so viele Deliveries wie möglich."* (Max, 2026-12-06)
 - A new instance built by robots gets one link roboport, ever, toward one neighbour whose robots reach it
   (`link_ports.lua`). The player marks up to one roboport per side in the base grid (a switch per mark under
   "Neighbour links", an edit until Stitch); marked roboports are not built with the grid in the World. Created in
