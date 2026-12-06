@@ -9,6 +9,7 @@ local highlight_styles=require("__fabric-ui-playground__/world").styles
 local M = {root="fabric_ui_playground", revision="35"}
 local ROW_HEIGHT, ROW_STEP, LIST_TOP = 36, 40, 52
 local Slots=require('__fabric-ui-playground__/slots')
+local usages=require('__fabric-ui-playground__/usages')
 local function row_step(item)
   local t=item.template_id and runtime.template(item.template_id)
   local list=t and Slots.list(t) or {}
@@ -628,6 +629,7 @@ function M.build(player, state)
     actions[#actions+1]={name='neighbors',sprite='fabric-ui-neighbors-white',tags={action='toggle_neighbors'},tooltip='Group or expand neighbors'}
   end
   components.titlebar(root,{title=state.workspace=='collection' and 'Edit Template' or 'Edit Instance',close_tags={action='close'},icon_actions=actions})
+  if state.parent_template then usages.button(player) end
   components.meta_bar(player)
   navigation.show(player,state)
   if state.workspace=="world" and state.world_camera_mode then

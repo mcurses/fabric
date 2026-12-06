@@ -4,7 +4,17 @@ local W=require('__fabric-ui-playground__/workspaces')
 local Slots=require('__fabric-ui-playground__/slots')
 local C=require('__fabric-ui-playground__/components')
 local M={name='fabric_usages'}
-function M.close(player) local panel=player.gui.screen[M.name];if panel then panel.destroy() end end
+-- While Usages is open beside the Edit window, its button is grey and says so: a second click drew the same list
+-- again and changed nothing a player could see (fuzz).
+function M.button(player)
+  local root=player.gui.screen.fabric_ui_playground
+  local button=root and root.titlebar and root.titlebar.usages
+  if not button then return end
+  local open=player.gui.screen[M.name]~=nil
+  button.enabled=not open
+  button.tooltip=open and 'Show Usages: open beside this window.' or 'Show Usages'
+end
+function M.close(player) local panel=player.gui.screen[M.name];if panel then panel.destroy() end;M.button(player) end
 -- Return each physical placement, preserving the reference chain and transform.
 local function paths(id,target,seen,assignments)
   seen=seen or {};if seen[id] then return {} end
@@ -66,7 +76,7 @@ function M.show(player,state)
     button.style.width=386;button.style.horizontal_align='left'
   end
   if #state.usages==0 then list.add{type='label',caption='No usages yet'} end
-  panel.auto_center=true;C.beside(player,panel,440)
+  panel.auto_center=true;C.beside(player,panel,440);M.button(player)
 end
 function M.focus(player,state,index)
   local entry=(state.usages or {})[index];if not entry then return end
