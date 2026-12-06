@@ -213,6 +213,13 @@ lists them).
   pop-up it replaced said "this instance" inside a template. (Max, 2026-12-03: *"yes build 1–4 and fix those five"*)
 - Every pop-up belongs to the Edit window and to what it shows. When that closes or shows something else, all its
   pop-ups close and a running pick ends (`close_children` in `control.lua`). A new pop-up is added to that list.
+- E (and Escape) close Fabric's windows one per press, the newest first and the Edit window last, exactly as their
+  close button does: closing keeps every pending edit. Never the Fabric controls, the tab bar, the instance status or
+  the stopped panel. The newest window with a title-bar close is the player's opened GUI (`dismiss.lua`); the game's
+  close of it counts only when E or Escape confirms it or nothing else opens, so opening an object over the Edit
+  window keeps the window, and it is the opened GUI again when the object is closed. A new window with a title-bar
+  close is covered by itself. *"implement: dismiss edit modals with e key (not the fabric controls, not the tab bar,
+  not the instance status thing top right)"* (Max, 2026-12-06)
 - Controls stay inside their row and window at every UI scale.
 - A row's width is set in two places: where it is built (`ui.lua`) and in the tuning pass that runs after
   (`slot_tuning.lua`), and the tuning pass wins. A control added to a row needs its room in both; the slot preview's
