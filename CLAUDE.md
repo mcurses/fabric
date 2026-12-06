@@ -256,6 +256,15 @@ lists them).
   instance among trees and nests, got "cannot build instance 2 on an occupied footprint" with Retry as the only
   button and could not go on. (Max, 2026-12-01: *"Nature and enemies"*; *"Das ist auch noch irgendwie so ein
   Dead End."*)
+- Switching Instant build on while robots still build finishes every step that can be built at once and leaves
+  out the rest, never refuses the switch as a whole (`complete_instantly` in `robot_builder.lua`): a left-out part
+  is named with a map link and its cause, framed red, listed as "No room" in its instance and tried again with the
+  next Stitch. The landfill ordered under a ghost over water is laid first. What the robot plan built and a later
+  part of the composition has since taken the ground of stays the instance's own, never "Placed by hand"; a
+  robot-built instance's tiles are no change. In Max's save one template's rail signal was planned where robots
+  had already built another template's signal, turned the other way; the switch stayed off with "could not be
+  built at once", and on the next try with "(0 steps)".
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A part that cannot be built because another part was left out before (an elevated rail whose support is
   missing) is left out too, never a stop: it is tried again with the next Stitch.
 - The panel of stopped work is on screen with its reason and all its buttons at every UI scale, also when it
