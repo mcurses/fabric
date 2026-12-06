@@ -290,7 +290,12 @@ lists them).
   world edit makes before it starts too: an object it may not remove stops it with a panel that says why, with
   Retry, "Leave it there" and "Cancel" (nothing changed), never a rejection that tells the player to type
   `/fabric retry` (`job.cancelable` in `jobs.lua`). A "Leave it there" choice lasts for the whole job, also for
-  the step that carries the removals out (`left_in_place` in `builder.lua`).
+  the step that carries the removals out (`left_in_place` in `builder.lua`). What is left there belongs to no
+  template any more: it is the instance's own and shows under "Placed by hand" the moment the work is done (the
+  finished job asks for the World to be read again, `job.world_dirty` in `jobs.lua`). After removing Universal
+  request from Instance 3 with a delivery under way, its train stop and Cybersyn2 combinator stood there and
+  "Placed by hand" still said "nothing" until the player changed something there. *"well if you find bugs, fix
+  them, without additional confirmation from me"* (Max, 2026-12-04)
 - A Cybersyn2 train stop is kept only for deliveries still under way: Cybersyn2 keeps completed and failed
   deliveries for 15 minutes, and they count for nothing (`active_deliveries` in `instant_retirement.lua`). The
   reason names what holds it (a delivery under way, a station that cannot be read). Removing Universal request
@@ -354,6 +359,16 @@ lists them).
   dann kommt sowas hier. Stattdessen erwarte ich sowas wie so ein Shift-Paste, dass die Sachen, die im Weg sind,
   für Deconstruction markiert werden, anstatt einfach Teile des Templates wegzulassen, die einfach silently
   gedroppt werden."* (Max, 2026-12-06)
+  A part whose ghost cannot be placed is a conflict the player resolves, and Edit instance shows it at once: a
+  "Waits" row under the changes of the template that wants it, with what is in the way read live (kind, facing,
+  whose: "built by robots for The Grid", "placed by hand") and "Go there"; a dot on that template's row; "Robots
+  wait on N parts" in the instance status; the job panel names the instance. Nothing is removed for it. Row, dot
+  and red frame last exactly as long as the wait (`RobotBuilder.waiting`, `R.robot_waits`); a frame is never
+  ended by an object of the same name on the spot, since the one in the way may be just that turned another way.
+  In Max's save Instance 6 waited on a Science Exporter rail signal where The Grid's signal stood the other way,
+  the cause was given as "the object it stands on is not built yet", and nothing in the instance said so.
+  *"So it's a conflict that I as a human need to resolve before it can continue. That's fine. But if I click the
+  edit instance window, will I know this right away? And is there an easy way to resolve it?"* (Max, 2026-12-06)
 - What a hint promises works. The cursor said "Rotate and flip like a blueprint" for a template that may only turn
   (rail signals, train stops); a mirrored paste was then refused and the whole placement closed. The hint now names
   only what works, and a refused paste keeps the template in the cursor with the reason. (Max, 2026-12-03:
