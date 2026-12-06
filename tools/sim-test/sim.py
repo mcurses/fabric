@@ -470,7 +470,7 @@ DISPLAY_ONLY = {"toggle_underlay", "grid_built", "restore_grid", "ref_toggle", "
                 "placement_transform_preview", "slot_open", "slot_preview_open", "overlap_goto", "neighbor_goto",
                 "change_goto", "toggle_neighbors", "highlight_style", "remove_cancel", "slot_delete_ask",
                 "slot_delete_cancel", "slot_rename_open", "category_new", "category_close", "edit_current", "close",
-                "hover", "leave"}
+                "hover", "leave", "press"}
 PENDING = re.compile(r"(\d+) pending change")
 
 
@@ -511,7 +511,7 @@ def gesture(sim, kind, number, argument=None, check=True):
     """One gesture, then wait for Fabric to finish. Returns what a player could notice, and with check=True what the
     oracle found broken."""
     before_view, before_state = sim.call("view"), sim.call("state")
-    action = kind if kind in ("hover", "leave") else next(
+    action = kind if kind in ("hover", "leave", "press") else next(
         (e.get("action") for e in before_view["elements"] if e["i"] == number), None)
     if check:
         sim.snap("before")
@@ -609,6 +609,9 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                     e = rng.choice(hovers)
                     what, kind = "hover " + label(e), "hover"
                     outcome = gesture(sim, "hover", e["i"])
+                elif roll < 0.20 and (state.get("player") or {}).get("opened") == 16:  # a Fabric window is open
+                    what, kind = "press E", "press"
+                    outcome = gesture(sim, "press", 0, rng.random() < 0.5)
                 elif options:
                     weights = [1 / (1 + tried.get(label(e), 0)) ** 2 for e in options]
                     e = rng.choices(options, weights)[0]
@@ -684,6 +687,8 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                     if kind != "mine":
                         banned.add(label(e))
                     break
+                if kind == "press" and not outcome["changed"] and not outcome["said"] and not outcome["errors"]:
+                    found("E closes nothing", "press", f'"{what}" with a Fabric window open changed nothing a player could see', path, episode)
                 if kind in ("click", "check", "select") and not outcome["changed"] and not outcome["said"] and not outcome["errors"]:
                     found("control does nothing", label(e), f'"{what}" changed nothing a player could see and said nothing', path, episode)
         except Crashed:
@@ -783,6 +788,8 @@ def main():
             said, errors = sim.news()
             print("\n".join(["game says: " + s for s in said] + ["log: " + e for e in errors]))
             print(summary(state))
+        elif command == "press":  # E: closes the newest Fabric window (argument "key-first": key event before the close)
+            report(gesture(sim, "press", 0, bool(arguments and arguments[0] == "key-first")))
         elif command in ("click", "check", "hover", "leave"):
             report(gesture(sim, command, int(arguments[0])))
         elif command == "select":

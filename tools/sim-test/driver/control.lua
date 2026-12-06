@@ -95,6 +95,11 @@ remote.add_interface('fabric-sim', {
   -- kind: click | check | select | text | hover | leave | drag
   act = function(index, nonce, kind, element_index, argument)
     local player = assert(game.get_player(index))
+    -- E pressed: the game closes the opened GUI and the key's custom input fires (argument: key event first).
+    if kind == 'press' then
+      local name = remote.call('fabric-ui-test', 'press', index, argument == true)
+      return answer(nonce, {ok = true, closed = name})
+    end
     local element = find(player, element_index)
     if not element then return answer(nonce, {ok = false, reason = 'no visible Fabric element has this number'}) end
     if kind ~= 'hover' and kind ~= 'leave' and not element.enabled then
