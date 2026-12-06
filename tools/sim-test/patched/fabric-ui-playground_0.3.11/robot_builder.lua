@@ -3,6 +3,7 @@
 local S=require('__fabric-ui-playground__/snapshots')
 local Builder=require('__fabric-ui-playground__/builder')
 local D=require('__fabric-ui-playground__/diff')
+local RobotOrders=require('__fabric-ui-playground__/robot_orders')
 local M={}
 local token_tag='fabric_robot_request'
 M.token_tag=token_tag
@@ -109,6 +110,7 @@ function M.request_build(job,surface,force,part,receipts)
       local entry={id=id,spec=spec,center=part.center,cell=part.cell,force=force.index,surface=surface.index,
         position={x=spec.position.x+part.center.x,y=spec.position.y+part.center.y}}
       requests.builds[id]=entry
+      requests.ids_rev=(requests.ids_rev or 0)+1
       order_build(requests,entry)
     end
   end
@@ -163,12 +165,11 @@ function M.tick()
   if not sf or not force then return end
   if next(requests.ghost_units) then
     local orders={}
-    for _,robot in ipairs(sf.find_entities_filtered{type='construction-robot',force=force}) do
-      local order=robot.robot_order_queue[1]
-      local target=order and order.type==defines.robot_order_type.construct and order.target
-      if target and target.valid and target.type=='entity-ghost' then
-        local entry=requests.ghost_units[target.unit_number]
-        if entry and not entry.body and entry.ghost==target then orders[robot.unit_number]=entry.unit end
+    -- Every tick, as the proof in robot_built needs it; the robots come from the logistic networks (RobotOrders).
+    for _,order in ipairs(RobotOrders.orders(sf)) do
+      if order.force==force.index then
+        local entry=requests.ghost_units[order.target.unit_number]
+        if entry and not entry.body and entry.ghost==order.target then orders[order.unit]=entry.unit end
       end
     end
     requests.previous_orders=requests.robot_orders
@@ -248,6 +249,7 @@ local function retire_build(work,requests,id,entry)
   remember(work,entry,'construction_superseded',entry.unit)
   if entry.unit then requests.ghost_units[entry.unit]=nil end
   requests.builds[id]=nil
+  requests.ids_rev=(requests.ids_rev or 0)+1
   if work.build_receipts[entry.cell] then work.build_receipts[entry.cell][id]=nil end
 end
 
@@ -331,10 +333,12 @@ end
 function M.snapshot_ready(work,cell)
   local requests=work.robot_build
   if not requests then return true end
+  -- The cheap tests on every request first; the keys are read only once nothing else is missing.
   for _,entry in pairs(requests.builds) do
-    if entry.cell==cell and not (entry.body and not entry.ghost.valid and shape(entry,entry.body) and not entry.conflict) then
-      return false
-    end
+    if entry.cell==cell and not (entry.body and not entry.ghost.valid and not entry.conflict) then return false end
+  end
+  for _,entry in pairs(requests.builds) do
+    if entry.cell==cell and not shape(entry,entry.body) then return false end
   end
   for _,entry in pairs(requests.removals) do
     if (entry.cell==cell or entry.cell==nil) and not (entry.mined_tick and not entry.entity.valid) then
@@ -351,6 +355,7 @@ function M.retire_scope(work,cell)
     if entry.cell==cell then
       remember(work,entry,'built',entry.body and entry.body.valid and entry.body.unit_number)
       requests.builds[id]=nil
+      requests.ids_rev=(requests.ids_rev or 0)+1
     end
   end
   for unit,entry in pairs(requests.removals) do
@@ -467,18 +472,69 @@ local function report_waiting(entries)
   for _,player in pairs(force.players) do player.print(text) end
 end
 
+-- The ids of the open requests in order, sorted again only when a request was added or retired (requests.ids_rev).
+local sorted_ids=setmetatable({},{__mode='k'})
+local function ordered_ids(requests)
+  local cached=sorted_ids[requests.builds]
+  if cached and cached.rev==(requests.ids_rev or 0) then return cached.ids end
+  local ids={}
+  for id in pairs(requests.builds) do ids[#ids+1]=id end
+  table.sort(ids)
+  sorted_ids[requests.builds]={rev=requests.ids_rev or 0,ids=ids}
+  return ids
+end
+
+-- Reading a ghost's or a built object's key costs about 8 microseconds; 6774 open requests read every quarter
+-- second were 57 ms each time in Max's save. Each call therefore reads the keys of at most KEY_READS requests, those
+-- read longest ago, and keeps the answer on the request; the others are checked for validity only, so a changed key
+-- is reported a few seconds later. Whether a robot built the exact ghost is not decided here: robot_built proves it
+-- when the object is built, and snapshot_ready reads every key again before a square is finished.
+local KEY_READS=200
+local function due(entry,budget)
+  if budget.left<=0 then return false end
+  if entry.keys_tick and entry.keys_tick>budget.oldest then return false end
+  budget.left=budget.left-1
+  entry.keys_tick=game.tick
+  return true
+end
+
+-- Whether the ghost of a pending request still is the ghost Fabric placed (its key and its token).
+local function ghost_changed(entry,budget)
+  if entry.keys_unit~=entry.unit then entry.keys_unit,entry.keys_tick,entry.ghost_changed=entry.unit,nil,nil end
+  if not entry.ghost_changed and due(entry,budget) then
+    entry.ghost_changed=Builder.world_key(entry.ghost)~=entry.id
+      or not entry.ghost.tags or entry.ghost.tags[token_tag]~=entry.token
+  end
+  return entry.ghost_changed
+end
+
+-- Whether a built request's object still has the key it was built with: read at once for an object not seen
+-- before, then within the round.
+local function body_holds(entry,budget)
+  if entry.keys_body~=entry.body then
+    entry.keys_body,entry.keys_tick=entry.body,game.tick
+    entry.body_ok=shape(entry,entry.body) and true or false
+  elseif due(entry,budget) then
+    entry.body_ok=shape(entry,entry.body) and true or false
+  end
+  return entry.body_ok
+end
+
 function M.await(job,passive)
   local requests=job.robot_build
   if not requests then return true end
   local progress={construction_pending=0,deconstruction_pending=0,construction_completed=0,deconstruction_completed=0,obstructed=0}
   local blocked
   local waiting={}
-  local ids={}
-  for id in pairs(requests.builds) do ids[#ids+1]=id end
-  table.sort(ids)
+  local ids=ordered_ids(requests)
+  -- A key read within the last round (as many calls as it takes to read them all) is not read again.
+  local budget={left=KEY_READS,oldest=game.tick-math.ceil(#ids/KEY_READS)*15}
   for _,id in ipairs(ids) do
     local entry=requests.builds[id]
-    if entry.obsolete then
+    if not entry then
+      -- A request retired without a new order: the cached order is rebuilt next time.
+      requests.ids_rev=(requests.ids_rev or 0)+1
+    elseif entry.obsolete then
       blocked=blocked or entry.conflict
       progress.deconstruction_pending=progress.deconstruction_pending+1
       entry.status='blocked_demolition'
@@ -486,7 +542,7 @@ function M.await(job,passive)
       blocked=blocked or entry.conflict
       progress.construction_pending=progress.construction_pending+1
       entry.status='configuration_conflict'
-    elseif entry.body and not entry.ghost.valid and shape(entry,entry.body) then
+    elseif entry.body and not entry.ghost.valid and entry.body.valid and body_holds(entry,budget) then
       progress.construction_completed=progress.construction_completed+1
       entry.status='built'
       job.build_receipts[entry.cell]=job.build_receipts[entry.cell] or {}
@@ -498,8 +554,7 @@ function M.await(job,passive)
         local detail=entry.unproved_tick and ' The native callback lacked a matching robot order.' or ''
         entry.status='canceled_or_unproved'
         blocked=blocked or 'Exact construction of '..id..' was cancelled or could not be proved.'..detail
-      elseif entry.ghost and (Builder.world_key(entry.ghost)~=entry.id
-        or not entry.ghost.tags or entry.ghost.tags[token_tag]~=entry.token) then
+      elseif entry.ghost and ghost_changed(entry,budget) then
         entry.status='changed_ghost'
         blocked=blocked or 'The exact construction ghost for '..id..' was changed.'
       elseif entry.ghost then

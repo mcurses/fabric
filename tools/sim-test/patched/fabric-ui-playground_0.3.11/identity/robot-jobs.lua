@@ -1,5 +1,6 @@
 -- Read-only, current-tick engine construction job observation. Tags/geometry
 -- alone do not prove which overlapping runtime ghost the robot constructed.
+local RobotOrders=require('__fabric-ui-playground__/robot_orders')
 local J={}
 function J.poll()
  local surfaces={}
@@ -8,10 +9,7 @@ function J.poll()
  end
  local frame={tick=game.tick,robots={},surface_count=0}
  for si in pairs(surfaces)do local sf=game.surfaces[si];if sf then frame.surface_count=frame.surface_count+1
-  for _,robot in pairs(sf.find_entities_filtered{type='construction-robot'})do
-   local orders=robot.robot_order_queue;local first=orders[1];local target=first and first.target
-   if first and first.type==defines.robot_order_type.construct and target and target.valid and target.type=='entity-ghost'then frame.robots[tostring(robot.unit_number)]={target=target.unit_number,surface=si}end
-  end
+  for _,order in ipairs(RobotOrders.orders(sf))do frame.robots[tostring(order.unit)]={target=order.target.unit_number,surface=si}end
  end end
  storage.fabric_robot_jobs=frame
 end

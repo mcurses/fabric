@@ -39,9 +39,15 @@ local function same(a,b,opposite)
  if opposite and typ=='upgraded-entity'and b.type==typ then return a.surface_index==b.surface_index and a.target.position.x==b.target.position.x and a.target.position.y==b.target.position.y and a.original_name==b.target.name and b.original_name==a.target.name end
  return typ==b.type and a.surface_index==b.surface_index and a.target.position.x==b.target.position.x and a.target.position.y==b.target.position.y and (a.target.name==b.target.name or a.target.name=='entity-ghost' or b.target.name=='entity-ghost')
 end
+-- The per-tick passes below read every action only in slices (ROUND_ROBIN a tick); an action that was created or
+-- changed is "hot" and read every tick for HOT_TICKS ticks, and one that still waits for its identity or its ghost's
+-- reading stays hot. With 8339 actions in Max's save, reading them all cost about 5 ms every tick.
+local HOT_TICKS,ROUND_ROBIN=2,128
+local function touch(h)if h then local s=S();s.hot=s.hot or{};s.hot[tostring(h.id)]=game.tick end end
 local function new_action(player,a)
  local s=S();s.next=s.next+1;local n=s.next
  s.actions[tostring(n)]={id=n,player=player,type=a.type,spec=plain(a),created_tick=game.tick}
+ s.hot=s.hot or{};s.hot[tostring(n)]=game.tick
  return n
 end
 local function token(n)return {world=A.world(),action=n}end
@@ -153,12 +159,12 @@ function H.claimed(unit,id)
 end
 function H.upgraded(source,en,id)
  H.continued(en.unit_number,id,"verified robot upgrade")
- for _,h in pairs(S().actions)do if h.current_unit==source and h.logical_id==id and not h.invalid then h.current_unit=en.unit_number;ref(en);log('upgrade-action-unit-updated',{action=h.id,id=id,source=source,destination=en.unit_number})end end
+ for _,h in pairs(S().actions)do if h.current_unit==source and h.logical_id==id and not h.invalid then h.current_unit=en.unit_number;touch(h);ref(en);log('upgrade-action-unit-updated',{action=h.id,id=id,source=source,destination=en.unit_number})end end
 end
 -- The pending ghost's row was unresolved. Bind its observed upgrade action
 -- only AFTER Cut has independently proved the final body owns the logical ID.
 function H.ghost_upgraded_claim(source,en,id)
- for _,h in pairs(S().actions)do if h.current_unit==source and h.type=='upgraded-entity'and not h.invalid and(not h.logical_id or h.logical_id==id)then h.logical_id=id;h.current_unit=en.unit_number;ref(en);log('proved-cut-ghost-upgrade-action-bound',{action=h.id,id=id,ghost=source,unit=en.unit_number})end end
+ for _,h in pairs(S().actions)do if h.current_unit==source and h.type=='upgraded-entity'and not h.invalid and(not h.logical_id or h.logical_id==id)then h.logical_id=id;h.current_unit=en.unit_number;touch(h);ref(en);log('proved-cut-ghost-upgrade-action-bound',{action=h.id,id=id,ghost=source,unit=en.unit_number})end end
 end
 function H.mined(e)
  -- Manual mining is a separate observed source operation, not robot work from
@@ -186,7 +192,7 @@ local function bind_current_identity(h)
  if not h or h.logical_id or h.invalid then return false end
  local en=get(h.current_unit);local r=en and entry(en)
  if known(r)and en.type~='entity-ghost'then
-  h.logical_id=r.id;log('action-identity-bound',{action=h.id,id=r.id,unit=en.unit_number});return true
+  h.logical_id=r.id;touch(h);log('action-identity-bound',{action=h.id,id=r.id,unit=en.unit_number});return true
  end
  return false
 end
@@ -261,7 +267,7 @@ local function assign_restore(r)
  end
  end
  current.identity_candidates=nil;current.identity_candidate_count=nil;current.id=r.logical_id;current.reason=r.manual_accept and 'accepted-new' or 'history-restored';current.operation=r.manual_accept and 'accepted ghost construction' or 'history '..r.action
- r.state='restored';r.restored_tick=game.tick;if A.on_restore_claimed then A.on_restore_claimed(r.logical_id,e.unit_number,r.action,e)end;if r.action and S().actions[tostring(r.action)]then S().actions[tostring(r.action)].current_unit=e.unit_number end
+ r.state='restored';r.restored_tick=game.tick;if A.on_restore_claimed then A.on_restore_claimed(r.logical_id,e.unit_number,r.action,e)end;if r.action and S().actions[tostring(r.action)]then S().actions[tostring(r.action)].current_unit=e.unit_number;touch(S().actions[tostring(r.action)])end
  log('history-restored',{restore=r.id,action=r.action,id=r.logical_id,entity=info(e)})
  S().status='History restored '..r.logical_id..' via '..(r.manual_accept and 'accepted ghost receipt' or 'action '..r.action)..'; pending duplicates never claimed.'
 end
@@ -295,7 +301,7 @@ function H.applied(kind,e)
    local list={};for _,v in pairs(c.built)do if v.event_tick==game.tick and v.ghost and matches(a,v)and action_from_tag(v.action_tag)==h then list[#list+1]=v end end
    local duplicates=0;if #list==1 then for _,other in pairs(e.actions)do if matches(other,list[1])then duplicates=duplicates+1 end end end
    if #list==1 and duplicates==1 then local en=get(list[1].unit)
-    if en and A.on_ghost_recreated(h,en,kind)then h.current_unit=en.unit_number;h.ghost_unit=en.unit_number;h.ghost_expected=info(en);local tags=en.tags or{};tags[RECEIPT]={world=A.world(),action=h.id,ghost=en.unit_number};en.tags=tags;log('native-cut-ghost-history-rebound',{action=h.id,ghost=en.unit_number})end
+    if en and A.on_ghost_recreated(h,en,kind)then h.current_unit=en.unit_number;h.ghost_unit=en.unit_number;h.ghost_expected=info(en);touch(h);local tags=en.tags or{};tags[RECEIPT]={world=A.world(),action=h.id,ghost=en.unit_number};en.tags=tags;log('native-cut-ghost-history-rebound',{action=h.id,ghost=en.unit_number})end
    end
   end
   if h and h.logical_id and not h.invalid and not(c.blocked and c.blocked[tostring(h.id)])then
@@ -367,7 +373,7 @@ local function revived(e,job,matches)
   local ok,why=revival_matches(h.ghost_expected,h.ghost_unit,e.entity)
   if ok then ok,why=matches(job,h.ghost_unit)end
   if not ok then log('action-robot-rejected',{action=h.id,ghost=tag.ghost,entity=info(e.entity),reason=why});return end
-  ref(e.entity);h.current_unit=e.entity.unit_number;log('action-robot-built',{action=h.id,ghost=tag.ghost,unit=e.entity.unit_number})
+  ref(e.entity);h.current_unit=e.entity.unit_number;touch(h);log('action-robot-built',{action=h.id,ghost=tag.ghost,unit=e.entity.unit_number})
  end
 end
 function H.robot_built(e,job)return revived(e,job,Jobs.matches)end
@@ -456,7 +462,22 @@ function H.tick()
   s.opaque_cleanup_v34={tick=game.tick,removed_unreferenced_unknown_labels=removed,retained=retained,sample_removed=sample,rule='No live engine stack, restore or cut history reference; no entity/id/ghost ownership. Monotonic next counter retained.'};log('opaque-history-churn-cleanup',s.opaque_cleanup_v34)
  end
  for _,r in pairs(s.restores)do if r.state=='pending'and not r.expected then local en=get(r.ghost_unit);if en then r.expected=info(en)end end end
- for _,h in pairs(s.actions)do if h.ghost_unit and not h.ghost_expected then local en=get(h.ghost_unit);if en then h.ghost_expected=info(en)end end end
+ -- The actions read this tick: every action once after loading an older save, else the hot ones and a slice.
+ s.hot=s.hot or{};local hot=s.hot
+ local function work_list(slice)
+  local list,seen={}, {}
+  local function add(id)if not seen[id]then local h=s.actions[id];if h then seen[id]=true;list[#list+1]=h end end end
+  if not s.hot_index_v1 then for id in pairs(s.actions)do add(id)end;return list end
+  for id,t in pairs(hot)do if game.tick-t>HOT_TICKS then hot[id]=nil else add(id)end end
+  if slice then
+   local key=s.round_robin_key;if key and not s.actions[key]then key=nil end
+   for _=1,ROUND_ROBIN do key=next(s.actions,key);if not key then break end;add(key)end
+   s.round_robin_key=key
+  end
+  table.sort(list,function(a,b)return a.id<b.id end)
+  return list
+ end
+ for _,h in ipairs(work_list(false))do if h.ghost_unit and not h.ghost_expected then local en=get(h.ghost_unit);if en then h.ghost_expected=info(en)end end end
  for _,p in pairs(game.connected_players)do
   local frame=s.frames[p.index]
   -- Native source callbacks require same/next-tick binding. Idle stack polling
@@ -484,7 +505,7 @@ function H.tick()
        local en=get(v.unit)
        local all=0;for _,candidate in pairs(unowned)do if candidate.type==v.kind and matches(candidate,v)then all=all+1 end end
        if count==1 and all==1 and (en or (a.type=='removed-entity' and v.logical_id))then
-        h.current_unit=v.unit;h.name=v.name;h.event_tick=frame.tick;h.logical_id=v.logical_id;if v.kind=='built-entity'then h.frame_receipt_version=96 end
+        h.current_unit=v.unit;h.name=v.name;h.event_tick=frame.tick;h.logical_id=v.logical_id;touch(h);if v.kind=='built-entity'then h.frame_receipt_version=96 end
         if en and en.type=='entity-ghost'then h.ghost_unit=en.unit_number;h.ghost_expected=info(en);local tags=en.tags or {};tags[RECEIPT]={world=A.world(),action=n,ghost=en.unit_number};en.tags=tags end
         local row=en and entry(en);if known(row)then h.logical_id=row.id end
         log('action-bound',{action=n,kind=a.type,entity=v,id=h.logical_id})
@@ -497,11 +518,15 @@ function H.tick()
   end end
   end
  end
- for _,h in pairs(s.actions)do bind_current_identity(h)end
+ local work=work_list(true);s.hot_index_v1=true
+ for _,h in ipairs(work)do bind_current_identity(h)end
  for key,pending in pairs(s.pending_sources or{})do local v=pending.entity
   for _,h in pairs(s.actions)do if not h.invalid and h.player==pending.player and h.current_unit==v.unit and h.event_tick==v.event_tick and h.logical_id==v.logical_id then s.pending_sources[key]=nil;break end end
  end
- if A.on_bound then for _,h in pairs(s.actions)do if h.current_unit and not h.invalid then A.on_bound(h)end end end
+ if A.on_bound then for _,h in ipairs(work)do if h.current_unit and not h.invalid then A.on_bound(h)end end end
+ -- An action whose object stands but has no identity yet may get one any tick: it is read every tick, as every
+ -- action was before. One whose object is gone cannot (unit numbers are never reused) until a change touches it.
+ for _,h in ipairs(work)do if not h.logical_id and not h.invalid and get(h.current_unit)then hot[tostring(h.id)]=game.tick end end
  for _,r in pairs(s.restores)do if r.state=='pending'and r.ghost_destroyed and not r.unit and game.tick>(r.ghost_destroyed_tick or game.tick)+2 then r.state='invalid';r.reason='original ghost disappeared without verified robot destination';log('restore-expired-without-destination',{restore=r.id,ghost=r.ghost_unit})else assign_restore(r)end end
  for p,f in pairs(s.frames)do if f.tick<game.tick then if f.native_stack_scanned and A.on_birth_scan then A.on_birth_scan(p,f.tick)end;s.frames[p]=nil;storage.fabric_history_frame_refs[p]=nil end end
  -- Confirmation dialogs may remain open indefinitely. Exact source tags and
