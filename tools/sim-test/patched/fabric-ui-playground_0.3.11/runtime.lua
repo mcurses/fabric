@@ -9,6 +9,7 @@ local Builder=require('__fabric-ui-playground__/builder')
 local InstantRetirement=require('__fabric-ui-playground__/instant_retirement')
 local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
 local ReferenceClaims=require('__fabric-ui-playground__/reference_claims')
+local Links=require('__fabric-ui-playground__/link_ports')
 local M={}
 local function queue(task)
   local job=storage.fabric_job
@@ -144,7 +145,8 @@ end
 function M.layers(id,seen,assignments)
   seen=seen or {};assert(not seen[id],'Recursive template reference')
   local t=assert(M.template(id),'Missing template');seen[id]=true
-  local out={{snapshot=t.snapshot}}
+  -- Roboports marked as neighbour links are built only as a link (link_ports.lua), never with the rest.
+  local out={{snapshot=Links.strip(t)}}
   -- What the user of t fills into a slot passed on from a reference is filled in there (Slots.list).
   local inner,outer=Slots.split(t,assignments)
   for _,ref in ipairs(t.committed_refs) do
@@ -259,7 +261,7 @@ local function ref_signature(refs)
 end
 function M.wins_signature(ref) return stable(ref.wins or {}) end
 function M.dirty(t)
-  if t.draft_dirty or ref_signature(t.children)~=ref_signature(t.committed_refs) then return true end
+  if t.draft_dirty or ref_signature(t.children)~=ref_signature(t.committed_refs) or Links.pending(t) then return true end
   return false
 end
 function M.check_dirty(t)
@@ -647,6 +649,7 @@ function M.render_editor(player,t,own)
     end
   end
   area.built=true;area.render_rev=RENDER_REV
+  Links.show(t) -- the base grid's marked link roboports stand as ghosts (link_ports.lua), before the baseline is read
   -- Normalize the original snapshot through the engine once for stable comparison.
   if not own or not area.baseline then
     local normalized, observed=S.capture(sf,player.force,area.edit_bounds,area.center,area.excluded)
@@ -2466,6 +2469,7 @@ function M.commit(player,t,own_override,library_source)
   local unchanged=M.signature(own)==baseline and ref_signature(t.children)==ref_signature(t.committed_refs)
       and stable(previous.slot_definitions)==stable(t.slot_definitions or {})
       and previous.slot_eligible==(t.slot_eligible or false) and stable(previous.slot_anchor)==stable(t.slot_anchor)
+      and not Links.pending(t)
   local drafts={}
   if not unchanged then
     for _,other in ipairs(M.catalog()) do if other~=t and other.area and M.depends(other.id,t.id,nil,true) then drafts[other.id]=M.capture(other) end end
@@ -2482,6 +2486,7 @@ function M.commit(player,t,own_override,library_source)
   end
   M.store().preview_cache={}
   Versions.publish(t,own,t.children,dependencies)
+  Links.commit(player,t,own)
   local followed=Slots.reanchor(t)
   if #followed>0 then
     M.store().slot_revision=(M.store().slot_revision or 0)+1
@@ -2517,6 +2522,7 @@ function M.checkout(player,t,version)
   M.render_editor(player,t,saved.snapshot)
 end
 function M.discard(player,t)
+  Links.discard(t)
   t.children=S.copy(t.committed_refs);t.edit_version=t.version;t.draft_dirty=false;M.render_editor(player,t)
 end
 function M.usage_counts()
@@ -2795,6 +2801,7 @@ function M.create_instance(player,position)
   local cell={id=id,name='Instance '..id,center=center,bounds=bounds,left_top=bounds.left_top,right_bottom=bounds.right_bottom,items={},groups={}}
   cell.items[1]=prepare_ref{id=db.next_ref,template_id=db.world_origin,origin=true,x=0,y=0};db.next_ref=db.next_ref+1
   db.cells[id]=cell
+  Links.created(player,cell)
   cell.border=rendering.draw_rectangle{surface=db.world_surface,left_top=bounds.left_top,right_bottom=bounds.right_bottom,color={.2,.9,1},width=2}
   M.rebuild_world(player);return cell
 end
@@ -2982,6 +2989,7 @@ local function instant_when_ready(work)
 end
 local function robot_tick()
   RobotBuilder.tick()
+  if game.tick%60==7 then Links.tick() end
   local work=RobotBuilder.work()
   if game.tick%15==0 then instant_when_ready(work) end
   if not work or game.tick%15~=0 then return end
@@ -3064,4 +3072,6 @@ function M.retry_robot_requests(job)
   if job then RobotBuilder.retry(job) end
 end
 Slots.bind(M)
+Links.bind(M)
+M.links=Links
 return M

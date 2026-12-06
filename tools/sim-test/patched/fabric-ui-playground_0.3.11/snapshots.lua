@@ -274,7 +274,8 @@ function M.capture(surface,force,bounds,center,exclude,ignore_tiles)
     local source=mapping[e.entity_number]
     if source and source.valid and M.inside(source.position,bounds)
       and not (source.type=='entity-ghost' and source.tags and source.tags.fabric_preview)
-      and not (exclude and exclude[M.entity_key(source)]) then
+      and not (exclude and exclude[M.entity_key(source)])
+      and not (M.foreign and M.foreign(source)) then -- a neighbour link roboport is Fabric's record (link_ports.lua)
       if not e.tags then e.tags=M.copy(tags_cache()[tag_key(surface,source)]) end
       if e.tags and e.tags.fabric_robot_request then
         e.tags.fabric_robot_request=nil

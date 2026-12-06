@@ -83,6 +83,7 @@ local function close_children(p,s)
   -- A delete question or a name being typed belongs to the slot row it stands in: it ends with the window's content.
   s.slot_delete_ask=nil;s.slot_rename=nil;s.remove_ask=nil
   if s.anchor_pick then Slots.cancel(p,s) end
+  s.link_pick=nil
 end
 local function shown(p,s)
   local root=p.gui.screen[ui.root]
@@ -432,6 +433,9 @@ handle_click=function(e)
     elseif a=='edit_current' then open_editor(p,s)
     elseif a=='fabric_controls_close' then navigation.close(p,s)
     elseif a=='anchor_cancel' then Slots.cancel(p,s);if p.gui.screen[ui.root] then ui.build(p,s) end
+    elseif a=='link_pick' then if s.anchor_pick then Slots.cancel(p,s) end;R.links.pick(p,s);if p.gui.screen[ui.root] then ui.build(p,s) end
+    elseif a=='link_cancel' then R.links.cancel(s);if p.gui.screen[ui.root] then ui.build(p,s) end
+    elseif a=='link_unmark' then if s.parent_template then R.links.unmark(s.parent_template,t.key) end;refresh(p,s)
     elseif a=='slot_anchor_pick' then Slots.pick(p,s,t.slot);if p.gui.screen[ui.root] then ui.build(p,s) end
     elseif a=='slot_patches' then s.reviewing_parent=nil;s.review_slot=t.slot;review.show(p,s,t.id)
     elseif a=='slot_preview_open' then Slots.author_picker(p,s,t.slot)
@@ -738,6 +742,7 @@ events.on_event(defines.events.on_gui_checked_state_changed,function(e)
 end)
 events.on_event(defines.events.on_gui_opened,function(e)
   local s=storage.players and storage.players[e.player_index]
+  if s and s.link_pick and e.entity then local p=game.get_player(e.player_index);safe(p,function() if R.links.select(p,s,e.entity,Slots.own_under) then refresh(p,s) end end);return end
   if s and s.anchor_pick and e.entity then local p=game.get_player(e.player_index);safe(p,function() local id=Slots.select(p,s,e.entity);if id then local button=p.gui.top.fabric_anchor_apply or p.gui.top.add{type='button',name='fabric_anchor_apply',visible=false,tags={action='anchor_apply'}};jobs.start(p,button,{id=id}) end end) end
 end)
 events.on_event(defines.events.on_gui_location_changed,function(e)
@@ -817,6 +822,9 @@ end)
 local function world_changed(e)
   local player=e.player_index and game.get_player(e.player_index)
   local state=player and storage.players and storage.players[player.index]
+  if player and state and state.link_pick and e.gui_type==defines.gui_type.none then
+    state.link_pick=nil;if player.gui.screen[ui.root] then ui.build(player,state) end
+  end
   if state and state.anchor_pick and e.gui_type==defines.gui_type.none then
     Slots.cancel(player,state);if player.gui.screen[ui.root] then ui.build(player,state) end
   end
@@ -857,8 +865,9 @@ events.on_event(defines.events.on_selected_entity_changed,function(e)
   if s and s.workspace=='collection' and R.overlap_at(s.parent_template,ghost) then return end
   local best
   for _,o in pairs(ghost.surface.find_entities_filtered{position=ghost.position,force=p--[[@as LuaPlayer]].force}) do
-    if o.valid and o.type~='entity-ghost' and o.prototype.selectable_in_game and o.name~='fabric-editor-power' then
-      if o.name==ghost.ghost_name then best=o;break end
+    -- A ghost of the player's own force is an own object too: a base grid's link roboport (link_ports.lua).
+    if o.valid and (o.type=='entity-ghost' or o.prototype.selectable_in_game) and o.name~='fabric-editor-power' then
+      if o.name==ghost.ghost_name or (o.type=='entity-ghost' and o.ghost_name==ghost.ghost_name) then best=o;break end
       best=best or o
     end
   end

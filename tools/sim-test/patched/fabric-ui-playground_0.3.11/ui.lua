@@ -43,6 +43,7 @@ local function slot_height(state)
   local t=state.parent_template;if not t then return 0 end
   local height=96+#(t.slot_definitions or {})*44+(t.slot_eligible and 36 or 0)
   for i in ipairs(t.slot_definitions or {}) do if Slots.fill_ref(t.children,i) then height=height+40 end end
+  if t.is_origin then height=height+60+32*#runtime.links.edited(t) end -- the "Neighbour links" rows
   return height
 end
 local function list_top(state) return LIST_TOP+((state.workspace=="collection" or state.world_camera_mode) and 28 or 0)+(state.parent_template and 92 or 0)+slot_height(state) end
@@ -706,6 +707,28 @@ function M.build(player, state)
     manager.add{type='button',caption='+ Add a Slot',enabled=#(t.slot_definitions or {})<32,tags={action='slot_add'}}.style.width=396
     manager.add{type='checkbox',caption='Can be filled into a slot',state=t.slot_eligible or false,enabled=#(t.slot_definitions or {})==0,tags={action='slot_eligible'}}
     if t.slot_eligible then anchor_row(0,t.slot_anchor,'Template anchor') end
+    -- A base grid marks its roboports that link a new instance to a finished neighbour (link_ports.lua). They stand
+    -- here as the template's own; the World builds one only while robots build a new instance beside a finished one.
+    if t.is_origin then
+      local Links=runtime.links
+      manager.add{type='label',caption='Neighbour links',style='caption_label',
+        tooltip='Roboports marked here are not built with the rest of '..t.name..'. When robots build a new instance, the one on the side of a finished neighbour stands as a ghost, joins both networks so the neighbour\'s material builds the new instance, and is removed once the new instance stands complete. One per side; the side is the one the roboport lies toward.'}.style.height=24
+      for _,m in ipairs(Links.edited(t)) do
+        local line=manager.add{type='flow',direction='horizontal'}
+        line.style.height=28;line.style.width=388;line.style.vertical_align='center'
+        local side=m.side:sub(1,1):upper()..m.side:sub(2)
+        line.add{type='label',caption='[entity='..m.name..']  '..side..' link  ('..m.position.x..', '..m.position.y..')'}.style.width=300
+        local gap=line.add{type='empty-widget'};gap.style.horizontally_stretchable=true
+        line.add{type='sprite-button',sprite='entity/'..m.name,style='tool_button',toggled=true,tags={action='link_unmark',key=Links.key(m)},
+          tooltip='Marked: this roboport links a new instance to a finished neighbour to the '..m.side..' while robots build it, and is removed once the instance stands. In the World it is built only then. Click to unmark (a pending change until Stitch).'}.style.size=28
+      end
+      local picking=state.link_pick and state.link_pick.template_id==t.id
+      local button=manager.add{type='button',caption=picking and 'Click a roboport…' or 'Mark a roboport as link',tags={action=picking and 'link_cancel' or 'link_pick'},
+        tooltip=picking and ('Click a roboport of '..t.name..' on the map to mark it as the link toward the side it lies toward. Click here to cancel.')
+          or ('Choose a roboport of '..t.name..' on the map as the link toward a finished neighbour on the side it lies toward. A pending change until Stitch.')}
+      button.style.width=396;button.style.height=28
+      if picking then button.style.font_color={1,0.63,0.1};button.style.hovered_font_color={1,0.63,0.1} end
+    end
     if #grips>1 then for _,g in ipairs(grips) do
       local frame=player.gui.screen.add{type='frame',name=M.root..'_slotgrip_'..g.slot,direction='horizontal',style='invisible_frame',tags={fabric_slot_grip=g.slot}}
       frame.style.padding=0;frame.style.height=28

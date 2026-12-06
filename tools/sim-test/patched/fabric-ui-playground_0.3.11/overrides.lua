@@ -50,6 +50,8 @@ function M.changes(t,force)
   local ref_change=#t.children~=#t.committed_refs
   for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) or R.wins_signature(old)~=R.wins_signature(r) or helpers.table_to_json(old.slots_kept or {})~=helpers.table_to_json(r.slots_kept or {}) then ref_change=true end end
   if ref_change then changes[#changes+1]={kind='References',reference=true} end
+  -- A roboport marked or unmarked as neighbour link is one change each (link_ports.lua).
+  for _,c in ipairs(R.links.changes(t)) do changes[#changes+1]=c end
   t.review_cache=changes
   return changes
 end
@@ -214,7 +216,8 @@ function M.edit(player,state,id,change,action)
   world.clear(state)
   if editing then
     if action=='change_reset' then
-      if selected[1].reference then
+      if selected[1].link then R.links.revert(source,selected[1])
+      elseif selected[1].reference then
         -- Taking the reference change back also takes its built objects out of the editor.
         local own=R.capture(source);source.children=S.copy(source.committed_refs);R.render_editor(player,source,own)
       else R.render_editor(player,source,D.apply(R.capture(source),selected,true)) end

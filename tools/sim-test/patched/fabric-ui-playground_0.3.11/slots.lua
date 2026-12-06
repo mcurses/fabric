@@ -536,13 +536,14 @@ function M.own_under(t,entity)
   local area=t.area;local sf=runtime().store().collection_surface
   if entity.surface~=sf then return entity end
   local excluded=runtime().not_own(t)
-  local foreign=entity.type=='entity-ghost' or excluded[S.entity_key(entity)]
+  -- A ghost of the player's own force is the template's own (a base grid's link roboport, link_ports.lua).
+  local foreign=(entity.type=='entity-ghost' and entity.force.name=='Fabric Preview') or excluded[S.entity_key(entity)]
   if not foreign then return entity end
   local wanted=entity.type=='entity-ghost' and entity.ghost_name or entity.name
   local best
   for _,e in pairs(sf.find_entities_filtered{position=entity.position}) do
-    if e.valid and e.type~='entity-ghost' and e.name~='fabric-editor-power' and not excluded[S.entity_key(e)] and S.inside(e.position,area.edit_bounds) then
-      if e.name==wanted then return e end
+    if e.valid and not (e.type=='entity-ghost' and e.force.name=='Fabric Preview') and e.name~='fabric-editor-power' and not excluded[S.entity_key(e)] and S.inside(e.position,area.edit_bounds) then
+      if e.name==wanted or (e.type=='entity-ghost' and e.ghost_name==wanted) then return e end
       best=best or e
     end
   end

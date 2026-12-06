@@ -221,6 +221,18 @@ function M.instance_status(player,state)
     state.template_views[template.id]=seen
   end
   panel.subject.caption=cell and ((cell.icon and ('[img='..cell.icon..'] ') or '')..cell.name) or 'No Instance'
+  -- While robots build an instance with a neighbour's material, its status says in which direction it is linked
+  -- (link_ports.lua). *"in dem Instance Status steht drin, in welche Richtung das gerade noch gelinkt ist"* (Max, 2026-12-06)
+  if not panel.linked then
+    local linked=panel.add{type='label',name='linked',caption='',index=2};linked.style.single_line=false;linked.style.maximal_width=220
+    linked.style.font_color={1,0.63,0.1};linked.visible=false
+  end
+  local link_cell=not template and cell or nil
+  if state.link_status_cell~=(link_cell and link_cell.id) or game.tick%60==0 then
+    state.link_status_cell=link_cell and link_cell.id
+    local text,why=runtime.links.status(link_cell)
+    panel.linked.caption=text and ('[entity=roboport] '..text) or '';panel.linked.tooltip=why or '';panel.linked.visible=text~=nil
+  end
   panel.edit.caption=template and 'Edit template' or (cell and 'Edit instance' or 'Create instance')
   panel.edit.tags=cell and {action='edit_current'} or {action='create_instance',preview_create=true}
   -- An Edit button for what the Edit window already shows could only do nothing: greyed out, and it says so.
