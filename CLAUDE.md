@@ -209,6 +209,13 @@ lists them).
   slot that holds a substation ("it has a connection outside this change"). The game cannot tell that wire from one
   pulled by hand, so both go, as when the player mines the pole himself; a red or green circuit wire to something
   outside the change still stops the removal, with "Leave it there". (Max, 2026-12-02: *"yes fix it"*)
+- An object Fabric built is recorded as the game built it, so Fabric finds it again and knows it as its own: a
+  storage tank (steam engine, fusion reactor) has two directions only, and a turned one facing south stands as
+  north (`S.built_direction` in `snapshots.lua`). Recorded as south, the four turned tanks of Fluid Requester in
+  the second Bay spine of Exit lane had no owner, and keeping that slot inside stopped the Stitch with Retry as
+  the only button. An object without an owner record is never removed: it stays, and the stop offers "Leave it
+  there"; saves from before get the owners once (`complete_owners` in `runtime.lua`). *"well if you find bugs,
+  fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - What cannot be built has the same way on: "Leave it out" beside Retry on every stop of a build. The object is
   left out like any part without room, listed with a map link, and tried again with the next Stitch. A rail that
   another track crosses is refused for other rails and signals, which lie on the rail layer, not the object
