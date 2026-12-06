@@ -73,6 +73,17 @@ lists them).
   player, Discard would have removed it, and a re-render could neither replace nor build over it. A part that
   was left out stands for no object, so every render tries it again. In Max's save a rail signal stopped
   every Stitch, and after Retry Bay spine's diagonal rail stayed out under a Grid signal. *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
+- An instance can be deleted as if it had never been created (trash button beside its name in the Edit window,
+  asked in that row, `instance_delete.lua`). Everything on its square goes; what a neighbour reaches into the
+  square stays, now outside every square, and the neighbours are composed again without it. Trains and vehicles
+  are never removed; what was placed by hand goes too unless "Keep hand-placed" is chosen. Instant build checks
+  everything before it removes anything and stops on what holds items or a red/green wire leading out, with
+  "Leave it there"; robots get what stands marked, and the plan's ghosts, the nature marks under them, its robot
+  requests, link roboport, red frames and map tag go at once. Every record keyed by an instance's number is
+  renumbered (`remap_cells`); a new instance takes the lowest free "Instance N". A robot ghost that goes unbuilt
+  takes its marks on trees and rocks with it (`RobotBuilder.release_nature`): a deleted instance left 113 trees
+  marked. *"Ich habe jetzt eine Instance gebaut und ich würde die gerne restlos löschen, so als hätte ich sie nie
+  gebaut."* (Max, 2026-12-06)
 
 **The Template Library**
 
