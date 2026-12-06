@@ -108,21 +108,107 @@ local function order_build(requests,entry)
   requests.ghost_units[entry.unit]=entry
 end
 
+-- Checked before any work starts. What robots cannot do yet is said with the way on, since nothing was changed.
 function M.validate_snapshot(snapshot)
-  assert(#(snapshot.tiles or {})==0,'Robot build cannot place authored tiles yet.')
-  for _,spec in ipairs(snapshot.entities or {}) do
-    local links=spec.tags and spec.tags['@e']
-    for _,targets in pairs(links or {}) do
-      assert(type(targets)=='table' and not next(targets),
-        'Robot build cannot yet preserve linked Things entries in this template.')
+  assert(#(snapshot.tiles or {})==0,'Robots cannot lay the floor tiles this template holds. Nothing was changed: '
+    ..'press Dismiss (the edit stays unstitched), switch Instant build on and do it again.')
+end
+
+-- Things links ('@e' in a blueprint entity's tags: graph -> blueprint-local id of the other end -> edge data) are
+-- made by Things when a blueprint holding both ends is pasted. A robot plan pastes one ghost at a time, so each
+-- ghost carries no link; the plan keeps the template's links and makes them with Things' own call once both ends
+-- stand (apply_links), the way a whole paste in Instant build gets them. A Cybersyn2 station's shared inventory
+-- links in Provider block (mall) refused every robot Stitch of it (Max, 2026-12-06).
+local function record_links(requests,part,surface,force)
+  local by_local={}
+  for _,spec in ipairs(part.snapshot.entities or {}) do
+    local id=spec.tags and spec.tags['@i']
+    if id~=nil then by_local[tostring(id)]=spec end
+  end
+  for _,spec in ipairs(part.snapshot.entities or {}) do
+    for graph,targets in pairs(spec.tags and spec.tags['@e'] or {}) do
+      for to_local,data in pairs(type(targets)=='table' and targets or {}) do
+        local to_spec=by_local[tostring(to_local)]
+        if to_spec then
+          local from_id,to_id=Builder.plan_key(spec,part.center),Builder.plan_key(to_spec,part.center)
+          local function at(s) return {name=s.name,x=s.position.x+part.center.x,y=s.position.y+part.center.y} end
+          requests.links=requests.links or {}
+          requests.links[graph..'|'..from_id..'|'..to_id]={graph=graph,from=from_id,to=to_id,from_at=at(spec),to_at=at(to_spec),
+            data=data~=true and S.copy(data) or nil,cell=part.cell,surface=surface.index,force=force.index}
+        end
+      end
     end
   end
+end
+
+-- What stands for one end of a link: the object the plan built, else the object of that key on its spot (built
+-- before this plan). A ghost does not count: the link waits until both ends are built.
+local function link_end(requests,id,at,surface)
+  local entry=requests.builds[id]
+  if entry then
+    if entry.body and entry.body.valid and entry.body.type~='entity-ghost' and Builder.world_key(entry.body)==id then return entry.body end
+    return nil,true
+  end
+  for _,entity in ipairs(surface.find_entities_filtered{position={at.x,at.y},name=at.name}) do
+    if Builder.world_key(entity)==id then return entity end
+  end
+end
+
+-- Makes every recorded link whose two ends stand. A link waits while one end is still asked of the robots; one
+-- whose end is neither asked for nor standing (it was left out) is dropped and said, and is recorded again with
+-- the next Stitch that builds that end. Returns how many links still wait in CELL (all cells when nil).
+function M.apply_links(requests,cell)
+  local waiting=0
+  if not (requests and requests.links) then return 0 end
+  local lost={}
+  for key,link in pairs(requests.links) do
+    if cell==nil or link.cell==cell then
+      local surface=game.surfaces[link.surface]
+      local from,from_waits,to,to_waits
+      if surface then
+        from,from_waits=link_end(requests,link.from,link.from_at,surface)
+        to,to_waits=link_end(requests,link.to,link.to_at,surface)
+      end
+      if from and to then
+        local made,why=false,nil
+        if remote.interfaces.things and remote.interfaces.things.modify_edge then
+          local ok,result=pcall(remote.call,'things','modify_edge',link.graph,'create',from,to,link.data)
+          local err=type(result)=='table' and result or {} ---@type {code:string?,message:string?}
+          if ok and (result==nil or err.code=='edge_exists') then made=true
+          else why=ok and tostring(err.message or err.code) or tostring(result) end
+        else why='the Things mod is not active' end
+        requests.links[key]=nil
+        if not made then lost[#lost+1]={link=link,why=why} end
+      elseif from_waits or to_waits then
+        waiting=waiting+1
+      else
+        requests.links[key]=nil
+        lost[#lost+1]={link=link,why='one end was not built'}
+      end
+    end
+  end
+  if not next(requests.links) then requests.links=nil end
+  if lost[1] then
+    local force=game.forces[requests.force]
+    local list={}
+    for i,l in ipairs(lost) do
+      if i>4 then break end
+      local a,surface=l.link.from_at,game.surfaces[l.link.surface]
+      list[#list+1]=a.name..' at [gps='..a.x..','..a.y..(surface and (','..surface.name) or '')..'] to '..l.link.to_at.name..' ('..l.link.graph..': '..l.why..')'
+    end
+    local text='[Fabric] '..#lost..(#lost==1 and ' link' or ' links')..' of the template could not be made by the robot plan: '
+      ..table.concat(list,'; ')..(#lost>#list and ('; and '..(#lost-#list)..' more') or '')
+      ..'. The template keeps them; the next Stitch that builds the missing end makes them.'
+    for _,player in pairs(force and force.players or {}) do player.print(text) end
+  end
+  return waiting
 end
 
 function M.request_build(job,surface,force,part,receipts)
   M.validate_snapshot(part.snapshot)
   local requests=state(job)
   requests.surface,requests.force=surface.index,force.index
+  record_links(requests,part,surface,force)
   for _,spec in ipairs(part.snapshot.entities or {}) do
     local id=Builder.plan_key(spec,part.center)
     local prior=receipts[id]
@@ -374,7 +460,8 @@ function M.snapshot_ready(work,cell)
       return false
     end
   end
-  return true
+  -- Every part stands: the template's Things links between them are made before the plan closes.
+  return M.apply_links(requests,cell)==0
 end
 
 function M.retire_scope(work,cell)
@@ -744,6 +831,9 @@ function M.await(job,passive)
     progress.construction_pending=progress.construction_pending-1
     leave_out(job,requests,id,entry,changed and 'its ghost was changed on the map' or nil,changed)
   end
+  -- A link is made as soon as both its ends stand, not only when the whole plan closes: a station works while
+  -- robots still wait on an unrelated rail.
+  M.apply_links(requests)
   tell_repair(job,adopted,#lost)
   if lost[1] then
     local force=game.forces[requests.force]
@@ -932,6 +1022,7 @@ function M.complete_instantly(work)
       left=left+1
     end
   end
+  M.apply_links(requests)
   return done,left
 end
 
