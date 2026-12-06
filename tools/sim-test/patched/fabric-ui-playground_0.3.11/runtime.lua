@@ -932,6 +932,33 @@ local function complete_baseline(cell,current,observed)
     end
   end
 end
+-- An older version recorded a turned storage tank as facing a direction the game does not build (south for north),
+-- so the built tank was never found again and has no owner: removing its template stopped the work for good. What
+-- Fabric built here (the baseline) and one part of the instance placed on that spot, the same way, is that part's.
+function M.complete_owners(cell)
+  if not (cell.baseline and cell.owners) then return 0 end
+  local by_spot={}
+  for _,part in ipairs((M.store().world_generations or {})[cell.id] or {}) do
+    if part.ref then
+      local dx,dy=part.center.x-cell.center.x,part.center.y-cell.center.y
+      for _,e in ipairs(part.snapshot.entities or {}) do
+        local spot=e.name..'@'..(e.position.x+dx)..','..(e.position.y+dy)
+        local claim={ref=part.ref,direction=S.built_direction(e.name,e.direction or 0)}
+        if by_spot[spot]==nil then by_spot[spot]=claim
+        elseif by_spot[spot] and by_spot[spot].ref~=part.ref then by_spot[spot]=false end
+      end
+    end
+  end
+  local filled=0
+  for _,e in ipairs(cell.baseline.entities or {}) do
+    local spot=e.name..'@'..D.key(e)
+    local claim=by_spot[spot]
+    if cell.owners[spot]==nil and claim and claim.direction==(e.direction or 0) then
+      cell.owners[spot]=claim.ref;filled=filled+1
+    end
+  end
+  return filled
+end
 function M.scan_patches(cells)
   local db=M.store()
   for _,cell in ipairs(cells or db.cells) do

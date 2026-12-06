@@ -48,6 +48,16 @@ function M.point(p,ref)
   for _=1,turns do x,y=-y,x end
   return {x=x+(ref.x or 0),y=y+(ref.y or 0)}
 end
+-- The direction the game gives an object built facing d. A storage tank (a steam engine, a fusion reactor) has two
+-- directions only: turned south it stands as north. A record that says south finds no object (`M.find`).
+function M.built_direction(name,d)
+  local proto=prototypes.entity[name]
+  if not proto then return d end
+  if not proto.supports_direction then return 0 end
+  local kind=proto.type
+  if (kind=='storage-tank' or kind=='generator' or kind=='fusion-reactor') and proto.two_direction_only then return d%8 end
+  return d
+end
 function M.transform(snapshot,ref)
   local out=M.copy(snapshot)
   out['snap-to-grid']=nil; out['absolute-snapping']=nil; out['position-relative-to-grid']=nil
@@ -61,8 +71,7 @@ function M.transform(snapshot,ref)
     if ref.flip_vertical then d=(curved and 10 or 8)-d end
     d=(d+(ref.direction or 0))%16
     if kind=='straight-rail' or kind=='elevated-straight-rail' or kind=='rail-support' then d=d%8 end
-    if proto and not proto.supports_direction then d=0 end
-    entity.direction=d
+    entity.direction=M.built_direction(entity.name,d)
     if not not ref.flip_horizontal ~= not not ref.flip_vertical then
       for _,key in ipairs({'input_priority','output_priority'}) do
         if entity[key]=='left' then entity[key]='right' elseif entity[key]=='right' then entity[key]='left' end

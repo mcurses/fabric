@@ -1005,8 +1005,9 @@ local function plan_removal(cell,plan,current,observed,sources,native,owns_remov
     local signature=target and D.signature(record)
     if target and (signature==D.signature(target.baseline)
       or (instant and matches_instant_authored(cell,record,target,id,previous))) then
-      assert((cell.owners or {})[record.name .. '@' .. D.key(record)], 'Fabric cannot prove ownership of ' .. id)
-      local reason = removal_blocker(target.entity,allowed_wires,native,owns_removal and owns_removal(target.entity),instant)
+      -- Without an owner record the object may not be Fabric's to take: it stays, and the stop offers "Leave it there".
+      local reason = not (cell.owners or {})[record.name .. '@' .. D.key(record)] and 'no record shows which template built it'
+        or removal_blocker(target.entity,allowed_wires,native,owns_removal and owns_removal(target.entity),instant)
       if not left_in_place(id,reason) then
         assert(not reason, 'Fabric kept ' .. id .. ' because ' .. tostring(reason) .. '. Use /fabric retry when ready.')
         local removal={id=id,entity=target.entity}

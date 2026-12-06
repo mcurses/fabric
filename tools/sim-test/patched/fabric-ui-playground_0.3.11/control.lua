@@ -160,6 +160,11 @@ events.on_event(defines.events.on_tick,function(e)
     -- run when only the code changed).
     storage.fabric_slot_fills=true;R.migrate_slot_previews()
   end
+  if not storage.fabric_tank_owners and R.store() and not storage.fabric_job then
+    -- Once per save: turned storage tanks an older version built have no owner record (`complete_owners`).
+    storage.fabric_tank_owners=true
+    for _,cell in ipairs(R.store().cells or {}) do R.complete_owners(cell) end
+  end
   if e.tick%60==0 then jobs.sweep_marks() end
   if (storage.fabric_world_repair_rev or 0)<R.CAPTURE_REV and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
     -- Once per save: an older version let a neighbour's outward parts replace an instance's own objects, and built
