@@ -3,8 +3,8 @@
 -- Until an instance stands complete it cannot request its own material: its Universal request is still a ghost. The
 -- player therefore marks, in the base grid template, up to four roboports as links, one per side of the square. They
 -- stand in that template's editor as its own objects, but the World does not build them with the rest. When a new
--- instance is created while robots build, the one marked roboport that faces a finished neighbour is placed as a
--- ghost; the neighbour's robots build it, its area joins both networks, and the neighbour's material builds the new
+-- instance is created while robots build, the one marked roboport that faces a neighbour whose robot network reaches
+-- it is placed as a ghost; the neighbour's robots build it, its area joins both networks, and the neighbour's material builds the new
 -- instance. Once every part of the instance stands, Fabric marks it for deconstruction and says so.
 -- *"wenn ich eine neue Cell mache, dann bleibt eine Verbindung in irgendeine Richtung immer connected, solange bis das
 -- Grid Template komplett gebaut ist und dann wird es automatisch deconstructed"* (Max, 2026-12-06), and on where it
@@ -190,7 +190,8 @@ end
 
 -- The World.
 local function db() return storage.fabric_snapshot end
--- A neighbour is finished when its robot plan is closed: every part of it stands.
+-- An instance is finished when its robot plan is closed: every part of it stands. This decides when its own link
+-- retires; it does not decide which neighbour may build the link (see `network` below).
 function M.finished(cell)
   local work=RobotBuilder.work()
   return cell.baseline~=nil and not (work and work.scopes and work.scopes[cell.id])
@@ -209,21 +210,16 @@ function M.foreign(entity)
 end
 S.foreign=M.foreign
 
--- A new instance in robot mode: which neighbours are finished is read now, before the new plan touches them.
+-- A new instance in robot mode asks for its link; it is placed once its robot plan has started (M.tick).
 function M.created(player,cell)
   local store=db()
   if store.build_mode~='robots' then return end
-  local finished={}
-  for _,side in ipairs(M.SIDES) do
-    local step=STEP[side]
-    local x,y=cell.center.x+step[1]*store.world_width,cell.center.y+step[2]*store.world_height
-    for _,other in ipairs(store.cells) do
-      if other~=cell and other.center.x==x and other.center.y==y and M.finished(other) then finished[#finished+1]={side=side,cell=other.id} end
-    end
-  end
   store.links=store.links or {}
-  if store.links[cell.id] then return end -- one link per instance, ever: never a second one
-  store.links[cell.id]={state='wanted',player=player.index,finished=finished}
+  local old=store.links[cell.id]
+  -- One link per instance, ever: never a second one. An entry of another instance under the same id (one deleted
+  -- before) does not count.
+  if old and old.center and old.center.x==cell.center.x and old.center.y==cell.center.y then return end
+  store.links[cell.id]={state='wanted',player=player.index,center={x=cell.center.x,y=cell.center.y}}
 end
 local function tell(link,text)
   local player=link.player and game.get_player(link.player)
@@ -234,61 +230,138 @@ local ignored={resource=true,['item-entity']=true,character=true,['construction-
   corpse=true,['rail-remnants']=true,fire=true,explosion=true,smoke=true,['smoke-with-trigger']=true,
   ['particle-source']=true,projectile=true,beam=true,stream=true,sticker=true,['speech-bubble']=true,['highlight-box']=true}
 local nature={tree=true,['simple-entity']=true,cliff=true,fish=true}
-local function place(store,cell,link)
-  local origin=R.template(store.world_origin)
-  local by_side={};for _,m in ipairs(origin and M.committed(origin) or {}) do by_side[m.side]=by_side[m.side] or m end
-  if not link.finished[1] then
-    link.state='none'
-    tell(link,'[Fabric] '..cell.name..' gets no link roboport: no neighbour beside it is finished, so no network can build it yet.')
-    return
+local function neighbour_at(store,cell,side)
+  local step=STEP[side]
+  local x,y=cell.center.x+step[1]*store.world_width,cell.center.y+step[2]*store.world_height
+  for _,other in ipairs(store.cells) do
+    if other~=cell and other.center.x==x and other.center.y==y then return other end
   end
-  local choice
-  for _,f in ipairs(link.finished) do if by_side[f.side] then choice=f;break end end
-  if not choice then
-    local sides={};for _,f in ipairs(link.finished) do sides[#sides+1]=f.side end
-    link.state='none'
-    tell(link,'[Fabric] '..cell.name..' gets no link roboport: '..(origin and origin.name or 'the base grid')..' has no roboport marked as link toward '
-      ..table.concat(sides,' or ')..', where '..(#sides==1 and 'the finished neighbour lies' or 'finished neighbours lie')
-      ..'. Mark one there under "Neighbour links" and Stitch.')
-    return
+end
+-- A neighbour can build the link when a robot network of its own reaches the link's spot: a roboport standing in its
+-- square, in a network with construction robots whose construction area covers the spot. Its robot plan need not be
+-- closed: a plan that waits on a few parts (or on a robot order the game cancelled) leaves that network working. Asking
+-- for a closed plan refused every neighbour in Max's save, where every plan waited on two or three inserters.
+local function network(store,neighbor,p,force)
+  for _,net in ipairs(store.world_surface.find_logistic_networks_by_construction_area(p,force)) do
+    if net.valid and net.all_construction_robots>0 then
+      for _,c in ipairs(net.cells) do
+        local o=c.owner
+        if o and o.valid and S.inside(o.position,neighbor.bounds) and not M.foreign(o) then return true end
+      end
+    end
   end
-  local mark=by_side[choice.side];local neighbor=store.cells[choice.cell]
-  local base;for _,ref in ipairs(cell.items) do if ref.origin then base=ref end end
-  local rel=S.point(mark.position,base or {})
-  local p={x=cell.center.x+rel.x,y=cell.center.y+rel.y}
-  local sf=store.world_surface;local force=game.forces[store.force_index or 'player']
-  local proto=prototypes.entity[mark.name]
-  local box=proto.collision_box
+  return false
+end
+-- An instance whose own roboports already stand in one network with a neighbour's needs no link: that neighbour's
+-- robots reach it already (Instance 6 in Max's save, rendered before the marks were set).
+local function joined(store,cell,force)
+  for _,port in ipairs(store.world_surface.find_entities_filtered{area=cell.bounds,type='roboport',force=force}) do
+    local net=port.valid and not M.foreign(port) and port.logistic_network
+    if net and net.all_construction_robots>0 then
+      for _,c in ipairs(net.cells) do
+        local o=c.owner
+        if o and o.valid and not S.inside(o.position,cell.bounds) and not M.foreign(o) then
+          for _,side in ipairs(M.SIDES) do
+            local neighbor=neighbour_at(store,cell,side)
+            if neighbor and S.inside(o.position,neighbor.bounds) then return true end
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+-- Why the link cannot be placed yet, said once per reason; the link keeps waiting and is tried again every second
+-- until it stands or the instance does.
+local function wait(link,reason,text)
+  link.reason=text
+  if link.told==reason then return end
+  link.told=reason
+  tell(link,text)
+end
+-- Places the link at one candidate's spot. Returns true when done (placed, or the roboport already stands there),
+-- else the reason and the sentence that says it.
+local function put(store,cell,link,choice,sf,force)
+  local mark,neighbor,p=choice.mark,choice.neighbor,choice.p
+  local box=prototypes.entity[mark.name].collision_box
   local area={left_top={x=p.x+box.left_top.x,y=p.y+box.left_top.y},right_bottom={x=p.x+box.right_bottom.x,y=p.y+box.right_bottom.y}}
   local clear={}
   for _,e in ipairs(sf.find_entities_filtered{area=area}) do
     if e.valid and not ignored[e.type] and not (e.type=='entity-ghost' and e.force.name=='Fabric Preview') then
       if e.force.name=='neutral' and nature[e.type] or force.is_enemy(e.force) then clear[#clear+1]=e
+      elseif e.force==force and e.position.x==p.x and e.position.y==p.y and not M.foreign(e)
+        and (e.name==mark.name or (e.type=='entity-ghost' and e.ghost_name==mark.name)) then
+        -- The roboport already stands there (an instance rendered before the mark was set): it links already.
+        link.state='gone';link.reason=nil
+        return true
       else
-        link.state='none'
-        tell(link,'[Fabric] '..cell.name..' gets no link roboport: the spot of the '..choice.side..' link roboport at '..gps(store,p)..' is taken by '
-          ..(e.type=='entity-ghost' and (e.ghost_name..' (ghost)') or e.name)..'. Nothing was removed for it.')
-        return
+        local what=e.type=='entity-ghost' and (e.ghost_name..' (ghost)') or e.name
+        return false,'taken:'..choice.side..':'..what,'[Fabric] '..cell.name..' has no link roboport yet: the spot of the '..choice.side..' link roboport at '
+          ..gps(store,p)..' is taken by '..what..'. Nothing was removed for it; Fabric places it once the spot is free.'
       end
     end
   end
   if sf.count_tiles_filtered{area=area,collision_mask='water_tile'}>0 then
-    link.state='none'
-    tell(link,'[Fabric] '..cell.name..' gets no link roboport: the spot of the '..choice.side..' link roboport at '..gps(store,p)..' is water.')
-    return
+    return false,'water:'..choice.side,'[Fabric] '..cell.name..' has no link roboport: the spot of the '..choice.side..' link roboport at '..gps(store,p)..' is water.'
   end
   for _,e in ipairs(clear) do if e.valid then e.order_deconstruction(force) end end
-  local ghost=sf.create_entity{name='entity-ghost',inner_name=mark.name,position=p,force=force}
-  if not ghost then
-    link.state='none'
-    tell(link,'[Fabric] '..cell.name..' gets no link roboport: the game refused it at '..gps(store,p)..'.')
-    return
+  if not sf.create_entity{name='entity-ghost',inner_name=mark.name,position=p,force=force} then
+    return false,'refused:'..choice.side,'[Fabric] '..cell.name..' has no link roboport yet: the game refused it at '..gps(store,p)..'.'
   end
-  link.state='placed';link.name=mark.name;link.position=p;link.side=choice.side;link.neighbor=choice.cell
+  link.state='placed';link.name=mark.name;link.position=p;link.side=choice.side;link.neighbor=neighbor.id;link.reason=nil
   store.link_spots=store.link_spots or {}
   store.link_spots[spot_key(sf.index,p)]=cell.id
   tell(link,'[Fabric] '..cell.name..' is built with material from '..neighbor.name..': a link roboport stands as a ghost at '..gps(store,p)
     ..'. Fabric removes it once '..cell.name..' stands complete.')
+  return true
+end
+local function place(store,cell,link)
+  local origin=R.template(store.world_origin)
+  local grid=origin and origin.name or 'the base grid'
+  local base;for _,ref in ipairs(cell.items) do if ref.origin then base=ref end end
+  local sf=store.world_surface;local force=game.forces[store.force_index or 'player']
+  if joined(store,cell,force) then link.state='gone';link.reason=nil;return end
+  -- Every mark, turned with the instance's base grid; the first whose neighbour's network reaches its spot is chosen.
+  local candidates,marked,unreached={},{},{}
+  for _,m in ipairs(origin and M.committed(origin) or {}) do
+    local rel=S.point(m.position,base or {})
+    local side=M.side(rel)
+    if side and not marked[side] then
+      marked[side]=true
+      local neighbor=neighbour_at(store,cell,side)
+      local p={x=cell.center.x+rel.x,y=cell.center.y+rel.y}
+      if neighbor then
+        if network(store,neighbor,p,force) then candidates[#candidates+1]={side=side,mark=m,neighbor=neighbor,p=p}
+        else unreached[#unreached+1]=neighbor.name..' ('..side..')' end
+      end
+    end
+  end
+  if not candidates[1] then
+    local beside={}
+    for _,side in ipairs(M.SIDES) do
+      local neighbor=neighbour_at(store,cell,side)
+      if neighbor and not marked[side] then beside[#beside+1]=side end
+    end
+    if unreached[1] then
+      wait(link,'unreached:'..table.concat(unreached,','),'[Fabric] '..cell.name..' has no link roboport yet: the robot network of '
+        ..table.concat(unreached,' or ')..' does not reach the marked link spot yet. Fabric places it as soon as one does.')
+    elseif beside[1] then
+      wait(link,'unmarked:'..table.concat(beside,','),'[Fabric] '..cell.name..' has no link roboport yet: '..grid..' has no roboport marked as link toward '
+        ..table.concat(beside,' or ')..', where '..(#beside==1 and 'its neighbour lies' or 'its neighbours lie')
+        ..'. Open '..grid..', click "Mark a roboport as link" under "Neighbour links", click a roboport on that side and Stitch; Fabric places it then.')
+    else
+      wait(link,'alone','[Fabric] '..cell.name..' has no link roboport yet: no instance stands beside it whose robots could build one.')
+    end
+    return
+  end
+  -- The first candidate whose spot is free is placed; while none is, the first one's obstacle is said.
+  local first
+  for _,choice in ipairs(candidates) do
+    local done,reason,text=put(store,cell,link,choice,sf,force)
+    if done then return end
+    first=first or {reason,text}
+  end
+  wait(link,first[1],first[2])
 end
 local function standing(store,link)
   local sf=store.world_surface
@@ -312,33 +385,51 @@ end
 -- The instance's status while its link stands: the direction and the neighbour it is linked to.
 function M.status(cell)
   local store=db();local link=cell and store and store.links and store.links[cell.id]
+  if link and link.state=='wanted' and link.reason then
+    return 'No link roboport yet',link.reason:gsub('^%[Fabric%] ','')
+  end
   if not (link and link.state=='placed' and standing(store,link)) then return nil end
   local neighbor=store.cells[link.neighbor]
   return 'Linked '..link.side..' to '..(neighbor and neighbor.name or 'a neighbour')..' until built',
     'A link roboport at ('..link.position.x..', '..link.position.y..') joins this instance to the network of '..(neighbor and neighbor.name or 'its neighbour')
     ..', whose material builds it. Fabric marks it for deconstruction once every part of this instance stands. An instance has one link at most.'
 end
--- Every second from the robot tick: place what was asked for once the plan has started, retire once it is closed.
+-- Saves from before a link waited for a neighbour's network: an instance whose robot plan never closed and that has no
+-- link record asks for one once (a link refused then was forgotten, so the instance could never get one).
+local function repair(store)
+  if store.links_rev==1 then return end
+  store.links_rev=1
+  store.links=store.links or {}
+  local work=RobotBuilder.work()
+  if store.build_mode~='robots' or not (work and work.scopes) then return end
+  for _,cell in ipairs(store.cells) do
+    if cell and not store.links[cell.id] and cell.baseline==nil and work.scopes[cell.id] then store.links[cell.id]={state='wanted',center={x=cell.center.x,y=cell.center.y}} end
+  end
+end
+-- Every second from the robot tick: place what was asked for once the plan has started (and a neighbour's network
+-- reaches it), retire once the plan is closed. An entry is kept after its link is gone: one link per instance, ever.
 function M.tick()
   local store=db()
-  if not store or not store.links or not next(store.links) or storage.fabric_job then return end
+  if not store or storage.fabric_job then return end
+  repair(store)
+  if not store.links or not next(store.links) then return end
   for id,link in pairs(store.links) do
     local cell=store.cells[id]
     if not cell then
       store.links[id]=nil
     elseif link.state=='wanted' then
       local work=RobotBuilder.work()
-      if store.build_mode~='robots' or M.finished(cell) then store.links[id]=nil -- built at once: no link needed
+      if store.build_mode~='robots' or M.finished(cell) then link.state='gone';link.reason=nil -- built without it
       elseif work and work.scopes and work.scopes[id] then place(store,cell,link) end
     elseif link.state=='placed' then
       if M.finished(cell) then retire(store,cell,link) end
     elseif link.state=='done' then
       if not standing(store,link) then
         if store.link_spots then store.link_spots[spot_key(store.world_surface.index,link.position)]=nil end
-        store.links[id]=nil
+        link.state='gone'
       end
-    else
-      store.links[id]=nil
+    elseif link.state~='gone' then
+      link.state='gone'
     end
   end
 end
