@@ -117,6 +117,12 @@ lists them).
   stays a preview, a contained reference shown as ghosts stays contained, and Stitch stores neither. *"manchmal ist
   es voll geil, wenn die Stationen … und die Rails wirklich gebaut sind … Aber dann will man das nur kurz haben und
   dann wieder ausschalten"* (Max, 2026-11-29)
+- The base grid under a template is its grid template with everything that is part of it, so a template made part
+  of the grid stands under every template on it, also where that template's own reference to it is hidden. The
+  base grid's button names the grid and its parts, and a hidden row whose template stands anyway says so and points
+  to that button (`in_base_grid` in `runtime.lua`). Max made Universal request part of The Grid; in Trash sender
+  its context row said hidden while all of it stood there. *"Universal Request ist als Context Reference
+  eingeblendet, aber hidden. Und trotzdem ist es komplett gebaut da."* (Max, 2026-12-06)
 - Whether a reference is part of the template is its own switch on the row (pressed in: part of it), apart from
   how it is shown. It is an edit like any other: one pending change, stored by Stitch, undone by switching back or
   Discard; the World follows at Stitch. A new reference starts as context: baking one in is the rarer wish and is
