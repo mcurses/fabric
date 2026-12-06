@@ -1155,7 +1155,13 @@ function M.hand_targets(cell)
       if proxy then out[#out+1]={ref=proxy,name=proxy.name..' ('..M.ref_name(ref)..')',slot=index,host=ref.id} end
     end
   end end
-  table.sort(out,function(a,b) if (a.host or a.ref.id)~=(b.host or b.ref.id) then return (a.host or a.ref.id)<(b.host or b.ref.id) end;return (a.slot or 0)<(b.slot or 0) end)
+  -- A slot key is a number (own slot) or 'r<ref>.<key>' (passed on): own slots first, then the passed ones by name.
+  local function order(k) k=k or 0;if type(k)=='number' then return 0,k end;return 1,tostring(k) end
+  table.sort(out,function(a,b)
+    if (a.host or a.ref.id)~=(b.host or b.ref.id) then return (a.host or a.ref.id)<(b.host or b.ref.id) end
+    local ka,va=order(a.slot);local kb,vb=order(b.slot)
+    if ka~=kb then return ka<kb end;return va<vb
+  end)
   return out
 end
 -- Stitches hand-built objects into one template: the player chose both the objects and the template.
