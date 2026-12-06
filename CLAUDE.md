@@ -122,10 +122,19 @@ lists them).
   dann wieder ausschalten"* (Max, 2026-11-29)
 - The base grid under a template is its grid template with everything that is part of it, so a template made part
   of the grid stands under every template on it, also where that template's own reference to it is hidden. The
-  base grid's button names the grid and its parts, and a hidden row whose template stands anyway says so and points
-  to that button (`in_base_grid` in `runtime.lua`). Max made Universal request part of The Grid; in Trash sender
+  Base grid row names the grid and its parts, and a hidden row whose template stands anyway says so and points
+  to that row (`in_base_grid` in `runtime.lua`). Max made Universal request part of The Grid; in Trash sender
   its context row said hidden while all of it stood there. *"Universal Request ist als Context Reference
   eingeblendet, aber hidden. Und trotzdem ist es komplett gebaut da."* (Max, 2026-12-06)
+- The base grid has one row in the Edit window, like a reference row, and every grid control lives there: shown or
+  hidden, built or ghosts (`t.grid_as`; ghosts are previews with conflicts marked like a reference's), and "Restore
+  grid", which builds again what the player removed of the grid where the spot is free now, rails first, and never
+  removes or replaces anything (`M.restore_grid` in `runtime.lua`). All of it is display only: the template's own
+  objects and its pending count stay as they are. What of the grid could not stand when it was built is no gap the
+  player made (`area.origin_out`). *"wenn ich ein Template bearbeite und ich lösche Teile vom Grid, einfach weil es
+  more convenient ist, dann hätte ich gerne irgendwie in dem Edit Template Window so einen Button RestoreGrid oder
+  sowas."*, *"Show grid only as ghosts. Damit haben wir eine komplette Grid-Zeile, die mehrere Funktionen hat."*
+  (Max, 2026-12-06)
 - Whether a reference is part of the template is its own switch on the row (pressed in: part of it), apart from
   how it is shown. It is an edit like any other: one pending change, stored by Stitch, undone by switching back or
   Discard; the World follows at Stitch. A new reference starts as context: baking one in is the rarer wish and is
