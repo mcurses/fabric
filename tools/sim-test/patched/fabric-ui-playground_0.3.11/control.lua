@@ -457,8 +457,6 @@ handle_click=function(e)
       hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,instance_delete=true,slot_apply=true,slot_delete=true,slot_move=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
     if not job and (t.action=='slot_add' or t.action=='slot_eligible') then local count=#(s.parent_template.slot_definitions or {})+(t.action=='slot_add' and 1 or 0);local eligible=t.action=='slot_eligible' and e.data.value or false;local ok,reason=Slots.can_configure(s.parent_template,count,eligible);if not ok then p.print(reason);refresh(p,s);return end end
     if t.action=='metadata_save' and not job then local ok,reason=metadata.validate(p);if not ok then p.print(reason);return end end
-    if not job and (t.action=='change_reset' or t.action=='patch_accept' or t.action=='patch_commit' or t.action=='patch_discard')
-      and review.blocked_in_robot_mode(s,t.id) then p.print('[Fabric] '..review.robot_mode_reason);return end
     if expensive[t.action] and not job then
       if t.action=='edit_checkout' then
         local version_picker=e.element.parent.version_picker

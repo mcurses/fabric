@@ -3,9 +3,7 @@ local components=require("__fabric-ui-playground__/components")
 local R=require("__fabric-ui-playground__/runtime")
 local world=require("__fabric-ui-playground__/world")
 local M={panel_name="fabric_ui_overrides"}
-M.robot_mode_reason='Robot mode does not rewrite the map directly. Switch on Instant build, or change the template and publish it.'
 local Hand=require('__fabric-ui-playground__/hand')
-Hand.robot_mode_reason=M.robot_mode_reason
 M.tuning_fields={
   {key="row_offset",label="Whole row ↑ / ↓",default=-10,min=-12,max=12},
   {key="icon_offset",label="Icons ↑ / ↓",default=6,min=-12,max=12},
@@ -135,10 +133,6 @@ function M.show(player,state,id)
       subject.add{type='button',caption='Placement',tags={action='placement_edit',id=id}}
     end
   end
-  if robots and #state.review_changes>0 then
-    local why=panel.add{type='label',caption='[color=1,0.75,0.25]Stitch and Discard are off while robots build. Tick "Instant build" in the Fabric panel to use them.[/color]'}
-    why.style.single_line=false;why.style.maximal_width=380
-  end
   local list=panel.add{type='scroll-pane',name='change_list',horizontal_scroll_policy='never',vertical_scroll_policy='auto'}
   list.style.width=388;list.style.maximal_height=300
   -- A neighbour's parts that have no room in this instance are listed with the way to the spot. Nothing of this
@@ -214,20 +208,31 @@ function M.show(player,state,id)
     if no_room then
       row.add{type='sprite-button',sprite='utility/gps_map_icon',style='tool_button',tags={action='change_goto',id=id,change=i},
         tooltip='Go there: show the spot where this object has no room'}
-      local build=row.add{type='button',caption='Build it now',tags={action='change_reset',id=id,change=i},enabled=not robots and not in_way,
-        tooltip=robots and M.robot_mode_reason or (in_way and ('Not yet: '..in_way..' is in the way. Remove it there, then this button builds the object.')
-          or 'The spot is free. Build the object the template has here.')}
+      local build=row.add{type='button',caption='Build it now',tags={action='change_reset',id=id,change=i},enabled=not in_way,
+        tooltip=in_way and ('Not yet: '..in_way..' is in the way. Remove it there, then this button builds the object.')
+          or (robots and 'The spot is free. Robots build the object the template has here.' or 'The spot is free. Build the object the template has here.')}
       build.style.minimal_width=0;build.style.width=104;build.style.height=28;build.style.left_padding=4;build.style.right_padding=4
     else
-      if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not robots and not next(source.slot_assignments or {}),tooltip=robots and M.robot_mode_reason or 'Stitch this change into the source template'} end
-      row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},enabled=not robots,tooltip=robots and M.robot_mode_reason or 'Discard this change'}
+      if not editing and not source.neighbor then row.add{type='sprite-button',sprite='utility/check_mark',style='tool_button',tags={action='patch_accept',id=id,change=i},enabled=not next(source.slot_assignments or {}),
+        tooltip=next(source.slot_assignments or {}) and 'Edit the filled slot templates directly in the collection to stitch their changes.'
+          or (robots and 'Stitch this change into the source template. It stays here as it is; robots carry it out in the other instances that use the template.' or 'Stitch this change into the source template')} end
+      row.add{type='sprite-button',sprite='utility/reset',style='tool_button',tags={action='change_reset',id=id,change=i},
+        tooltip=robots and 'Discard this change: robots put back what the template has here' or 'Discard this change'}
     end
     local function hover(el) el.raise_hover_events=true;for _,child in ipairs(el.children) do hover(child) end end;hover(row)
   end
   local actions=components.action_stack(panel,id,{{caption='Stitch into Template',icon='stitch',action=editing and 'edit_commit' or 'patch_commit'},
     {caption='Discard Changes',icon='reset',action=editing and 'edit_discard' or 'patch_discard'}},#state.review_changes>0 and not source.neighbor)
-  if robots then for _,button in ipairs(actions.children) do button.enabled=false;button.tooltip=M.robot_mode_reason end end
-  if not robots and not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
+  -- A button that is off says why (CLAUDE.md: a control that cannot work is greyed out with the reason).
+  if source.neighbor then
+    for _,button in ipairs(actions.children) do button.tooltip='A neighbour\'s parts are changed in the neighbour\'s own instance.' end
+  elseif #state.review_changes==0 then
+    for _,button in ipairs(actions.children) do button.tooltip='There are no changes here.' end
+  elseif robots then
+    actions.children[1].tooltip='Stitch these changes into the source template. They stay here as they are; robots carry them out in the other instances that use the template.'
+    actions.children[2].tooltip='Discard these changes: robots put back what the template has here. Nothing placed by hand is touched.'
+  end
+  if not editing and next(source.slot_assignments or {}) then actions.children[1].enabled=false;actions.children[1].tooltip='Edit the filled slot templates directly in the collection to stitch their changes.' end
   if editing then
     local versions=R.version_numbers(source)
     if #versions>1 then
@@ -264,11 +269,6 @@ function M.bind_state(button,text,pending)
     ..' first: this replaces the template with the Game blueprint.') or R.blueprint_label_problem(text)
   button.enabled=why==nil
   button.tooltip=why or ('Bind this template to the Game blueprint labelled "'..text..'" and store its content as the next version.')
-end
--- True when the action would rewrite the map directly, which robot mode never does.
-function M.blocked_in_robot_mode(state,id)
-  local source,editing=source_for(state,id)
-  return source~=nil and not editing and state.workspace=='world' and R.store().build_mode=='robots'
 end
 -- The "Go there" button of a "No room" row.
 function M.go_to(player,state,id,change)

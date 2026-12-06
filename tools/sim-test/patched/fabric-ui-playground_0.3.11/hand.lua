@@ -101,7 +101,6 @@ function M.show(player,state)
   -- of where they stand.
   local targets=R.hand_targets(cell)
   local selected=#selected_changes(state)
-  local robots=R.store().build_mode=='robots'
   panel.add{type='line'}
   local head=panel.add{type='label',caption='Stitch into a template',style='bold_label'};head.style.top_margin=4
   local line=panel.add{type='flow',direction='horizontal'};line.style.vertical_align='center'
@@ -121,8 +120,7 @@ function M.show(player,state)
   chooser.style.width=388;chooser.style.top_margin=4
   local target=targets[state.hand_target or 0]
   local t=target and R.template(target.ref.template_id)
-  local why=robots and M.robot_mode_reason
-    or selected==0 and 'Select objects on the map first.'
+  local why=selected==0 and 'Select objects on the map first.'
     or not target and 'Choose the template that should get the selected objects.'
     or (t and R.check_dirty(t)) and (t.name..' has changes in the Template Library that are not stitched yet. Stitch or discard them there first.')
     or nil
