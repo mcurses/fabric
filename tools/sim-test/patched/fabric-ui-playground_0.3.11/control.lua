@@ -537,7 +537,8 @@ handle_click=function(e)
       if template then
         template.show_underlay=template.show_underlay==false;R.underlay(p,template)
         local on=template.show_underlay~=false
-        if e.element and e.element.valid then e.element.toggled=on;e.element.tooltip=ui.underlay_tooltip(on) end
+        if e.element and e.element.valid then e.element.toggled=on;e.element.tooltip=ui.underlay_tooltip(on,template) end
+        ui.refresh_rows(p,s) -- a hidden row says whether its template stands here anyway, with the base grid
       end
     elseif a=='template_changes' then
       if s.parent_template then s.reviewing_parent=true;review.edit(p,s,s.parent_template.id,nil,'edit_start') end

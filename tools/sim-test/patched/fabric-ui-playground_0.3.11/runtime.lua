@@ -2576,6 +2576,34 @@ function M.reference_display(t,ref)
   return (area.ref_as or {})[ref.id] or (ref.preview_only and 'ghost' or 'built')
 end
 function M.reference_hidden(t,id) return t.area and (t.area.hidden_refs or {})[id] or false end
+-- The base grid under t is its origin template as stored, with everything that is part of it (M.flatten): a
+-- template made part of the grid stands under every template that sits on it, whatever t's own reference to it
+-- shows. Returns the grid template when `target` is in it and the grid is shown, else nil.
+function M.in_base_grid(t,target)
+  local origin=t.origin_id and t.show_underlay~=false and M.template(t.origin_id);if not origin then return nil end
+  local seen={}
+  local function has(id)
+    if id==target then return true end
+    if seen[id] then return false end;seen[id]=true
+    local x=M.template(id);if not x then return false end
+    for _,ref in ipairs(x.committed_refs or {}) do if not ref.preview_only then
+      if has(ref.template_id) then return true end
+      for _,filler in pairs(ref.slot_assignments or {}) do if has(filler) then return true end end
+    end end
+    return false
+  end
+  return has(origin.id) and origin or nil
+end
+-- The names of the templates that are part of t's base grid, for the button that shows and hides it.
+function M.base_grid_parts(t)
+  local origin=t.origin_id and M.template(t.origin_id);if not origin then return nil end
+  local names,seen={},{}
+  for _,ref in ipairs(origin.committed_refs or {}) do
+    local x=not ref.preview_only and M.template(ref.template_id)
+    if x and not seen[x.id] then seen[x.id]=true;names[#names+1]=x.name end
+  end
+  return origin,names
+end
 local function redraw_reference(player,t,ref,before)
   -- Building or unbuilding a reference re-renders the template; between two ghost states the underlay is enough.
   if before=='built' or M.reference_display(t,ref)=='built' then M.render_editor(player,t,M.capture(t)) else M.underlay(player,t) end

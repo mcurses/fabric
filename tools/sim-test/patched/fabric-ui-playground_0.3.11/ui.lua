@@ -299,11 +299,11 @@ local function fill_switches(parent,t,fill,slot_name)
   local display=runtime.reference_display(t,fill);local hidden=display=='hidden'
   local belongs=fill.preview_only and ('It only shows what could stand in '..slot_name..'; the slot stays open.') or ('It is fixed in '..slot_name..', however it is shown.')
   local eye=parent.add{type='sprite-button',name='fill_show',sprite=hidden and 'utility/close_black' or 'fabric-ui-eye',style='tool_button',
-    tags={action='ref_toggle',id=fill.id},tooltip=(hidden and (name..' is hidden here. Click to show it. ') or (name..' is shown here. Click to hide it. '))..belongs}
+    tags={action='ref_toggle',id=fill.id},tooltip=(hidden and (name..' is hidden here'..M.grid_note(t,fill)..'. Click to show it. ') or (name..' is shown here. Click to hide it. '))..belongs}
   eye.style.size=28
   local built=parent.add{type='sprite-button',name='fill_built',sprite='utility/ghost_cursor',style='tool_button',toggled=display=='built',
     tags={action='ref_built',id=fill.id},tooltip=display=='built' and (name..' is really built here. Click to show it as ghosts. '..belongs)
-      or (name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)}
+      or (name..(hidden and (' is hidden'..M.grid_note(t,fill)..'.') or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)}
   built.style.size=28
   local member=parent.add{type='sprite-button',name='fill_member',sprite='utility/check_mark',style='tool_button',toggled=not fill.preview_only,
     tags={action='ref_member',id=fill.id},
@@ -500,10 +500,11 @@ function M.refresh_rows(player,state)
       -- (stored by Stitch, placed in the World) is the one word behind its name. How it is shown here is told by
       -- the two buttons alone: no second word for it behind the name.
       local belongs=item.preview_only and 'It is not part of this template: Stitch does not store it.' or 'It is part of this template, however it is shown.'
-      eye.tooltip=hidden and (item.name..' is hidden here. Click to show it. '..belongs) or (item.name..' is shown here. Click to hide it. '..belongs)
+      local grid=shown_here and M.grid_note(t,item) or ''
+      eye.tooltip=hidden and (item.name..' is hidden here'..grid..'. Click to show it. '..belongs) or (item.name..' is shown here. Click to hide it. '..belongs)
       built.toggled=display=='built'
       built.tooltip=display=='built' and (item.name..' is really built here, so the game shows its helpers. Click to show it as ghosts. '..belongs)
-        or (item.name..(hidden and ' is hidden.' or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)
+        or (item.name..(hidden and (' is hidden'..grid..'.') or ' is shown as ghosts.')..' Click to build it here for real. '..belongs)
       if hidden then label.caption='[color=0.55,0.55,0.55]'..label.caption..'[/color]' end
     end
     -- Removing a reference asks in its own row, no pop-up, in the words of where it stands: a template in the
@@ -547,7 +548,19 @@ function M.refresh_rows(player,state)
 end
 
 -- A toggle shows which state it is in: pressed in and named in its tooltip.
-function M.underlay_tooltip(on) return on and 'The base grid and previews under this template are shown. Click to hide them.' or 'The base grid and previews under this template are hidden. Click to show them.' end
+-- The base grid is named with what is part of it: a template made part of the grid stands under every template
+-- on it, and a hidden reference to the same template does not hide it. Max saw Universal request standing in
+-- Trash sender with its row hidden, not knowing it came with The Grid.
+function M.underlay_tooltip(on,t)
+  local origin,parts=nil,{};if t then origin,parts=runtime.base_grid_parts(t) end
+  local grid=origin and ('The base grid ('..origin.name..(parts[1] and (', with '..table.concat(parts,', ')) or '')..')') or 'The base grid'
+  return on and (grid..' and the previews under this template are shown. Click to hide them.') or (grid..' and the previews under this template are hidden. Click to show them.')
+end
+-- What a hidden reference row adds when its template stands here anyway, as part of the shown base grid.
+function M.grid_note(t,item)
+  local origin=t and item.template_id and runtime.in_base_grid(t,item.template_id)
+  return origin and (', but it stands here anyway as part of the base grid ('..origin.name..'); the eye at the top of this window hides the base grid') or ''
+end
 -- What the Edit window shows, so a button that would open the same thing can say it is open.
 function M.shows(kind,id) return kind..' '..tostring(id) end
 function M.build(player, state)
@@ -566,7 +579,7 @@ function M.build(player, state)
   if state.parent_template then
     actions[#actions+1]={name='usages',sprite='fabric-ui-map-white',tags={action='show_usages'},tooltip='Show Usages'}
     local on=state.parent_template.show_underlay~=false
-    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},toggled=on,tooltip=M.underlay_tooltip(on)}
+    actions[#actions+1]={name='underlay',sprite='fabric-ui-eye',tags={action='toggle_underlay'},toggled=on,tooltip=M.underlay_tooltip(on,state.parent_template)}
   elseif state.camera_area then
     actions[#actions+1]={name='neighbors',sprite='fabric-ui-neighbors-white',tags={action='toggle_neighbors'},tooltip='Group or expand neighbors'}
   end
