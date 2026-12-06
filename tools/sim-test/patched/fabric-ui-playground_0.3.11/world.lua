@@ -143,6 +143,18 @@ function M.go_there(player,surface,position)
   if here then player.print('[Fabric] Already there: the spot is in the middle of the screen, ringed in orange.');return end
   M.focus_position(player,surface,position)
 end
+-- A row click always answers too: the reference is outlined for two seconds, and when the view already stands on
+-- it the chat says so. A second click on the same row moved nothing and said nothing (fuzz, seed 30).
+local function locate(player,surface,box,name)
+  local center={x=(box[1].x+box[2].x)/2,y=(box[1].y+box[2].y)/2}
+  rendering.draw_rectangle{color={1,0.63,0.1},width=3,filled=false,left_top=box[1],right_bottom=box[2],surface=surface,
+    players={player},time_to_live=120}
+  if player.surface==surface and math.abs(player.position.x-center.x)<0.5 and math.abs(player.position.y-center.y)<0.5 then
+    player.print('[Fabric] Already there: '..(name or 'this reference')..' is in the middle of the screen, outlined in orange.')
+    return
+  end
+  M.focus_position(player,surface,center)
+end
 function M.focus(player,state,id)
   local demo=state.world_demo
   local group=demo and demo.groups[id]
@@ -157,7 +169,8 @@ function M.focus(player,state,id)
       if ref.id==id and ref.preview_only then
         local snapshot=S.transform(R.flatten(ref.template_id,ref.slot_assignments),ref)
         local bounds=S.bounds(snapshot);local origin=state.parent_template.area.center
-        player.teleport({x=origin.x+(bounds.left_top.x+bounds.right_bottom.x)/2,y=origin.y+(bounds.left_top.y+bounds.right_bottom.y)/2},demo.surface)
+        locate(player,demo.surface,{{x=origin.x+bounds.left_top.x,y=origin.y+bounds.left_top.y},
+          {x=origin.x+bounds.right_bottom.x,y=origin.y+bounds.right_bottom.y}},ref.name)
         M.highlight(player,state,id)
         return true
       end
@@ -178,8 +191,9 @@ function M.focus(player,state,id)
     end
   end
   if not x1 then player.print("This reference has no remaining buildings to locate."); return false end
-  local center={x=(x1+x2)/2,y=(y1+y2)/2}
-  M.focus_position(player,demo.surface,center)
+  local name
+  for _,ref in ipairs(state.items or {}) do if ref.id==id then name=ref.name end end
+  locate(player,demo.surface,{{x=x1,y=y1},{x=x2,y=y2}},name)
   M.highlight(player,state,id)
   return true
 end
