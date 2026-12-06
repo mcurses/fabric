@@ -2705,6 +2705,8 @@ end
 function M.prepare_blueprint_binding(title)
   return BlueprintRecords.prepare(title)
 end
+M.blueprint_label_problem=BlueprintRecords.label_problem
+M.blueprint_refresh_problem=BlueprintRecords.refresh_problem
 function M.bind_blueprint(player,t,title,expected_export)
   assert(not M.check_dirty(t),'Commit or discard the local draft before binding a Game blueprint.')
   local own,record,binding=BlueprintRecords.bind(t,title,expected_export,M.signature)

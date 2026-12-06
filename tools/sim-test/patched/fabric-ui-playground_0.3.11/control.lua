@@ -718,11 +718,7 @@ events.on_event(defines.events.on_gui_text_changed,function(e)
   local action=e.element.tags.action
   if action=='blueprint_label_typed' then
     local button=e.element.parent and e.element.parent.bind_blueprint
-    if button and button.valid then
-      local typed=e.element.text:match('%S')~=nil
-      button.enabled=typed
-      button.tooltip=typed and review.BIND_READY or review.BIND_EMPTY
-    end
+    if button and button.valid then review.bind_state(button,e.element.text,e.element.tags.pending) end
     return
   end
   if storage.fabric_job then return end

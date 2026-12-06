@@ -52,6 +52,25 @@ local function read(record)
   return snapshot
 end
 
+-- Why a label cannot be bound now, in the player's words, or nil: known before the click, so the button says it.
+function M.label_problem(title)
+  if type(title) ~= 'string' or not title:match('%S') then return 'Type the label of a blueprint in the Game library first.' end
+  local ok, err = pcall(select_record, function(candidate) return candidate.label == title end)
+  if ok then return nil end
+  if tostring(err):find('ambiguous', 1, true) then
+    return 'Several blueprints in the Game library are labelled "' .. title .. '". Give the one to bind a label of its own.'
+  end
+  return 'No blueprint in the Game library is labelled "' .. title .. '" (the label must match exactly, and the blueprint must not be read-only).'
+end
+
+-- Why the bound blueprint cannot be read now, or nil.
+function M.refresh_problem(template)
+  if not template.library_binding then return 'This template is not bound to a Game blueprint.' end
+  local ok = pcall(resolve, template.library_binding)
+  if ok then return nil end
+  return 'The bound Game blueprint is no longer in the Game library, or is there more than once; the stored version stays as it is.'
+end
+
 function M.prepare(title)
   assert(type(title) == 'string' and #title > 0, 'Game blueprint label required')
   local record = select_record(function(candidate) return candidate.label == title end)

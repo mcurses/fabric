@@ -175,22 +175,33 @@ function M.show(player,state,id)
       controls.add{type='button',caption='Load into draft',tags={action='edit_checkout',id=source.id}}
     end
     local record_controls=panel.add{type='flow',direction='horizontal'}
+    -- Both buttons replace the template with the blueprint's content: with unstitched edits they could only refuse.
+    local pending=#state.review_changes
+    local busy=pending>0 and ('Stitch or discard the '..pending..(pending==1 and ' pending change' or ' pending changes')
+      ..' first: this replaces the template with the Game blueprint.') or nil
     if source.library_binding then
-      record_controls.add{type='button',caption='Refresh from Game blueprint',tags={action='edit_refresh_blueprint',id=source.id}}
+      local why=busy or R.blueprint_refresh_problem(source)
+      record_controls.add{type='button',caption='Refresh from Game blueprint',tags={action='edit_refresh_blueprint',id=source.id},
+        enabled=why==nil,tooltip=why or 'Read the bound Game blueprint again and store it as the next version of this template.'}
     else
-      local label=record_controls.add{type='textfield',name='blueprint_label',tags={action='blueprint_label_typed'},
+      local label=record_controls.add{type='textfield',name='blueprint_label',tags={action='blueprint_label_typed',id=source.id,pending=pending},
         tooltip='Enter the exact label of an existing blueprint in the Game library'}
       label.style.width=170
-      -- Greyed out until a label is typed: enabled with an empty field, it could only refuse.
-      record_controls.add{type='button',name='bind_blueprint',caption='Bind Game blueprint',enabled=false,
-        tooltip=M.BIND_EMPTY,tags={action='edit_bind_blueprint',id=source.id}}
+      -- Greyed out until the label names one blueprint in the Game library: enabled otherwise, it could only refuse.
+      local bind=record_controls.add{type='button',name='bind_blueprint',caption='Bind Game blueprint',tags={action='edit_bind_blueprint',id=source.id}}
+      M.bind_state(bind,'',pending)
     end
   end
   panel.bring_to_front()
   M.preview(player,state,id)
 end
-M.BIND_EMPTY='Type the label of a blueprint in the Game library first.'
-M.BIND_READY='Bind this template to the Game blueprint with this label.'
+-- The "Bind Game blueprint" button for the label typed so far: enabled only when a click can bind, else why not.
+function M.bind_state(button,text,pending)
+  local why=(pending or 0)>0 and ('Stitch or discard the '..pending..(pending==1 and ' pending change' or ' pending changes')
+    ..' first: this replaces the template with the Game blueprint.') or R.blueprint_label_problem(text)
+  button.enabled=why==nil
+  button.tooltip=why or ('Bind this template to the Game blueprint labelled "'..text..'" and store its content as the next version.')
+end
 -- True when the action would rewrite the map directly, which robot mode never does.
 function M.blocked_in_robot_mode(state,id)
   local source,editing=source_for(state,id)
