@@ -363,6 +363,10 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 
 ## Factorio facts that bit us
 
+- Everything in `storage` is written into every save, and saving blocks the game. A log kept there holds counts
+  and ids, never copies of what an event carries: the cut trace kept each blueprint's full mapping (Fabric's own
+  captures make one about 100 times a minute), Max's save's script data grew to 815 MB and each save stood 27 s.
+  *"saving also takes a long time"* (Max, 2026-12-06)
 - Previews are ghosts of the separate force `Fabric Preview`; whether the player sees them depends on the controller.
 - `can_place_entity{build_check_type=manual}` is the test for "does this object fit beside what stands there".
 - Blueprint placement replaces what is in the way. Never place a reference or preview onto own objects without
