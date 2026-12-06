@@ -9,7 +9,7 @@ function J.poll()
  end
  local frame={tick=game.tick,robots={},surface_count=0}
  for si in pairs(surfaces)do local sf=game.surfaces[si];if sf then frame.surface_count=frame.surface_count+1
-  for _,order in ipairs(RobotOrders.orders(sf))do frame.robots[tostring(order.unit)]={target=order.target.unit_number,surface=si}end
+  for _,order in ipairs(RobotOrders.orders(sf))do frame.robots[tostring(order.unit)]={target=order.target_unit,surface=si}end
  end end
  storage.fabric_robot_jobs=frame
 end

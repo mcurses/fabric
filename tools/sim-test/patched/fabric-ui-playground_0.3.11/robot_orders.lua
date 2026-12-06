@@ -65,12 +65,14 @@ local function read(surface)
   local list={}
   for _,robot in ipairs(robots) do
     local target=construct_target(robot)
-    if target then list[#list+1]={robot=robot,unit=robot.unit_number,force=robot.force.index,target=target} end
+    if target then list[#list+1]={robot=robot,unit=robot.unit_number,force=robot.force.index,target=target,
+      target_unit=target.unit_number} end
   end
   return list
 end
 
--- The robots on SURFACE whose first order is to build a ghost, as {robot, unit, force, target}; read once per tick.
+-- The robots on SURFACE whose first order is to build a ghost, as {robot, unit, force, target, target_unit}; read
+-- once per tick. A target may be built later in the same tick: read its unit from target_unit, test target.valid.
 function M.orders(surface)
   if cache.tick~=game.tick then cache={tick=game.tick,surfaces={}} end
   local list=cache.surfaces[surface.index]

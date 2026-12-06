@@ -168,8 +168,8 @@ function M.tick()
     -- Every tick, as the proof in robot_built needs it; the robots come from the logistic networks (RobotOrders).
     for _,order in ipairs(RobotOrders.orders(sf)) do
       if order.force==force.index then
-        local entry=requests.ghost_units[order.target.unit_number]
-        if entry and not entry.body and entry.ghost==order.target then orders[order.unit]=entry.unit end
+        local entry=requests.ghost_units[order.target_unit]
+        if entry and not entry.body and order.target.valid and entry.ghost==order.target then orders[order.unit]=entry.unit end
       end
     end
     requests.previous_orders=requests.robot_orders
