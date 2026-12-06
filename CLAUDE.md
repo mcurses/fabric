@@ -320,6 +320,17 @@ lists them).
   save"* (Max, 2026-12-03)
 - Instant build removes any kind of object that holds nothing (an empty tank, chest, pipe), not a list of kinds.
   It keeps only what holds something, and the stop names that object and what it holds.
+- Robots build what Instant build builds, links included: the Things links a template holds between its objects
+  (a Cybersyn2 hub combinator and its stations) are recorded when the robot plan is made and made the moment both
+  ends stand (`apply_links` in `robot_builder.lua`). One placed ghost per object drops every link, since the
+  game makes a link only inside one paste. A link that cannot be made is said in the chat with both ends; it is
+  never dropped silently. The robot plan refused every template with links ("Robot build cannot yet preserve
+  linked Things entries"), as a stop with only "Dismiss", and Provider block (mall) could no longer be stitched.
+  A refusal that comes before any work says that nothing was changed and what to do instead.
+  *"why can i not edit the provider block mall?"* (Max, 2026-12-06)
+- An infinity chest that a robot plan removes is removed at once: it fills itself, so robots could never empty
+  it, and nothing is lost with it. Refused, the Stitch of Provider block (mall) that deleted one stopped.
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - Instant build on wild land removes nature and enemies by itself (trees, rocks, cliffs, nests, worms, biters),
   on the new instance's square and wherever its parts reach beyond it. Anything else on the square refuses the
   click before any work starts and names the object with a map link; nothing is created half-way. Max created an
