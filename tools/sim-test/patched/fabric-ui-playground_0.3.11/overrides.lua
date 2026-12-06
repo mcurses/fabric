@@ -49,7 +49,10 @@ function M.reference_changes(t)
     else
       local what={}
       if o.x~=r.x or o.y~=r.y then what[#what+1]='moved' end
-      if (o.direction or 0)~=(r.direction or 0) or (o.flip_horizontal or false)~=(r.flip_horizontal or false) then what[#what+1]='turned' end
+      if (o.direction or 0)~=(r.direction or 0) or (o.flip_horizontal or false)~=(r.flip_horizontal or false)
+        or (o.flip_vertical or false)~=(r.flip_vertical or false) then what[#what+1]='turned' end
+      if (o.template_id or false)~=(r.template_id or false) then what[#what+1]='other template' end
+      if tostring(o.slot)~=tostring(r.slot) then what[#what+1]='other slot' end
       if (o.preview_only or false)~=(r.preview_only or false) then what[#what+1]=r.preview_only and 'now context' or 'now part of it' end
       if json(o.slot_assignments)~=json(r.slot_assignments) then what[#what+1]='slot choice' end
       if R.wins_signature(o)~=R.wins_signature(r) then what[#what+1]='piece chosen' end
@@ -78,9 +81,7 @@ function M.changes(t,force)
   else
     changes=D.compare(t.snapshot,current)
   end
-  local ref_change=#t.children~=#t.committed_refs
-  for i,r in ipairs(t.children) do local old=t.committed_refs[i];if not old or old.id~=r.id or old.x~=r.x or old.y~=r.y or old.preview_only~=r.preview_only or helpers.table_to_json(old.slot_assignments or {})~=helpers.table_to_json(r.slot_assignments or {}) or R.wins_signature(old)~=R.wins_signature(r) or helpers.table_to_json(old.slots_kept or {})~=helpers.table_to_json(r.slots_kept or {}) then ref_change=true end end
-  if ref_change then changes[#changes+1]={kind='References',reference=true,what=M.reference_changes(t)} end
+  if R.refs_changed(t) then changes[#changes+1]={kind='References',reference=true,what=M.reference_changes(t)} end
   -- A roboport marked or unmarked as neighbour link is one change each (link_ports.lua).
   for _,c in ipairs(R.links.changes(t)) do changes[#changes+1]=c end
   t.review_cache=changes

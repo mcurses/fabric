@@ -261,8 +261,12 @@ local function ref_signature(refs)
   return stable(out)
 end
 function M.wins_signature(ref) return stable(ref.wins or {}) end
+-- Whether the references differ from the stored ones. The count of pending changes asks this too, never a second
+-- comparison of its own: that one read a part-of switch clicked twice (preview_only nil, then true, then false) as a
+-- change, and the editor said "1 pending changes" while nothing was to store (fuzz, seed 29).
+function M.refs_changed(t) return ref_signature(t.children)~=ref_signature(t.committed_refs) end
 function M.dirty(t)
-  if t.draft_dirty or ref_signature(t.children)~=ref_signature(t.committed_refs) or Links.pending(t) then return true end
+  if t.draft_dirty or M.refs_changed(t) or Links.pending(t) then return true end
   return false
 end
 function M.check_dirty(t)
