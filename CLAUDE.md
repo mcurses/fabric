@@ -343,7 +343,8 @@ lists them).
   has that label and no edit is pending, with the reason in its tooltip (`label_problem` in `blueprint_records.lua`);
   it was enabled for any text and failed with "Game blueprint record is missing" (fuzz).
   A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
-  is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open; "+ New Category" while its pop-up is open). A name that only opens
+  is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open; "+ New Category" while its pop-up is open; "Show Usages" while the usages are open beside it, where a second click
+  drew the same list again). A name that only opens
   something when there is something (a slot's name with patches) is clickable only then. A button whose check
   is known before the click runs it then: "Unlink" is grey with the reason when another placement shares a
   position, instead of a stop. *"well if you find bugs, fix them, without additional confirmation from me"*
@@ -368,7 +369,10 @@ lists them).
   named by what it does. A "No room" row has "Go there" (the camera jumps to the spot) and "Build it now", greyed
   out with what is in the way as long as the spot is taken; never a "Discard" that builds, and never a chat
   message as the only way to the spot. Nothing removes the obstacle for the player. *"is there a quick goto to
-  resolve the issue? like a bbutton on the dialog?"* (Max, 2026-11-30)
+  resolve the issue? like a bbutton on the dialog?"* (Max, 2026-11-30) Every "Go there"
+  goes through `world.go_there`: the spot is ringed for two seconds, and a click while the view already stands on it says so
+  instead of doing nothing (fuzz). *"well if you find bugs, fix them, without additional confirmation from me"*
+  (Max, 2026-12-04)
 
 **Slots**
 
@@ -434,6 +438,8 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
 - Run `tools/typecheck/check.sh` (type check against this machine's Factorio API, about 15 s). New code adds no
   finding; the count on 2026-11-29 was 111, most of them nil checks not yet looked through.
 - Run the random-gesture test (`fuzz`) on the final state and report every finding, also the ones not fixed.
+  It picks only a drop-down item other than the one shown: the game raises no event for the shown one, and picking
+  "Base Grid" where it was already chosen was reported as a control that does nothing.
 - Report per item: verified headless / not verifiable headless / not fixed. Never one "all fixed".
 
 ## Factorio facts that bit us
