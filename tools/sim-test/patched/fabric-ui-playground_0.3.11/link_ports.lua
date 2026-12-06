@@ -397,7 +397,7 @@ function M.status(cell)
   local neighbor=store.cells[link.neighbor]
   return 'Linked '..link.side..' to '..(neighbor and neighbor.name or 'a neighbour')..' until built',
     'A link roboport at ('..link.position.x..', '..link.position.y..') joins this instance to the network of '..(neighbor and neighbor.name or 'its neighbour')
-    ..', whose material builds it. Fabric marks it for deconstruction once every part of this instance stands. An instance has one link at most.'
+    ..', whose material builds it. Fabric marks it for deconstruction once every part of this instance and its floor stand. An instance has one link at most.'
 end
 -- Saves from before a link waited for a neighbour's network: an instance whose robot plan never closed and that has no
 -- link record asks for one once (a link refused then was forgotten, so the instance could never get one).
