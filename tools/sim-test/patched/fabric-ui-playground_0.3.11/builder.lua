@@ -240,9 +240,19 @@ local function leave_out(part, id, entity, cause)
   end
   return true
 end
+-- With what the open robot plans left out when Instant build finished them at once (RobotBuilder.complete_instantly).
 function M.left_out(cell_id)
   local job = storage.fabric_job
-  return job and job.skipped and job.skipped[cell_id] or {}
+  local own = job and job.skipped and job.skipped[cell_id]
+  local db = storage.fabric_snapshot
+  local work = db and db.robot_work
+  local robots = work and work.skipped and work.skipped[cell_id]
+  if not robots then return own or {} end
+  if not own then return robots end
+  local both = {}
+  for id, entry in pairs(robots) do both[id] = entry end
+  for id, entry in pairs(own) do both[id] = entry end
+  return both
 end
 
 -- A set of objects to pass over, keyed by what identifies an object. A LuaEntity is no table key: the same object
@@ -332,7 +342,7 @@ function M.in_the_way_now(surface, force, entity, center, ignore)
     local name = ghost and actual.ghost_name or actual.name
     local signal = prototypes.entity[name].type == 'rail-signal' or prototypes.entity[name].type == 'rail-chain-signal'
     if signal and #found < 2 and not ignored(ignore, actual) and not (ghost and actual.force.name == 'Fabric Preview')
-      and not (actual.position.x == at.x and actual.position.y == at.y) then
+      and not (actual.position.x == at.x and actual.position.y == at.y and actual.direction == (entity.direction or 0)) then
       found[#found + 1] = (ghost and 'a ghost of ' .. name or name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
     end
   end
@@ -1249,6 +1259,14 @@ function M.confirm(cell,plan,current,observed,sources,receipts,settings_applied,
       local copy = S.copy(wanted[id] or entity)
       copy.entity_number = last_id
       copy.position = S.copy(entity.position)
+      additions[#additions + 1] = {entity = copy, observed = after}
+      owned[id], indexes[id] = real, last_id
+    elseif native and not planned[id] and not index and after and real and real.valid and receipts[id] == real then
+      -- Built by this robot plan, and a later reference has since taken its ground in the composition: it is
+      -- still the instance's own, by Fabric's own record, never "Placed by hand". The next render replaces it.
+      last_id = last_id + 1
+      local copy = S.copy(entity)
+      copy.entity_number = last_id
       additions[#additions + 1] = {entity = copy, observed = after}
       owned[id], indexes[id] = real, last_id
     end

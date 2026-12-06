@@ -284,8 +284,9 @@ local function clear_origin(area)
       e.destroy{raise_destroy=true}
     end
   end
-  area.origin_entities=nil
+  area.origin_entities=nil;area.origin_out=nil
 end
+local power_grid
 local function place_origin(player,t)
   local area=t.area
   if area.origin_entities then return end
@@ -309,6 +310,16 @@ local function place_origin(player,t)
       end
     end
   end
+  area.origin_entities=placed
+  -- What of the grid did not stand from the start (the template's own rails where the grid has others, an elevated
+  -- rail cut off at the edge) is no gap the player made: "Restore grid" brings it only where it fits now.
+  area.origin_out=nil;M.grid_missing(t,true)
+  power_grid(player,area,placed)
+end
+-- The grid's poles hang on each other and on the template's own poles, and every electric network of the grid
+-- gets one hidden power source, as on the map. `placed` are grid objects just built; they are in area.origin_entities.
+function power_grid(player,area,placed)
+  local sf=M.store().collection_surface
   -- As on the map, poles within reach of each other are wired, so the template's own poles hang on the grid.
   for i=1,#placed do
     local pole=placed[i]
@@ -326,15 +337,20 @@ local function place_origin(player,t)
   end
   -- One hidden power source per electric network of the grid, so the grid supplies power as it would on the map.
   local fed={}
+  for _,e in pairs(area.origin_entities) do
+    if e.valid and e.name=='fabric-editor-power' then
+      local pole=sf.find_entities_filtered{type='electric-pole',position=e.position}[1]
+      if pole and pole.electric_network_id then fed[pole.electric_network_id]=true end
+    end
+  end
   for i=1,#placed do
-    local e=placed[i];local net=e.type=='electric-pole' and e.electric_network_id
+    local e=placed[i];local net=e.valid and e.type=='electric-pole' and e.electric_network_id
     if net and not fed[net] then
       fed[net]=true
       local source=sf.create_entity{name='fabric-editor-power',position=e.position,force=player.force,raise_built=false}
-      if source then source.destructible=false;placed[#placed+1]=source end
+      if source then source.destructible=false;area.origin_entities[#area.origin_entities+1]=source end
     end
   end
-  area.origin_entities=placed
 end
 -- Does this object fit beside what stands there now, the way a player's own build would?
 local function fits_beside(sf,force,e,p)
@@ -360,6 +376,155 @@ local function settle_blocked(player,t)
     end
   end
   area.blocked,area.blocked_ref=left,left_ref
+end
+-- The base grid under a template is shown in one of three ways, on its own row in the Edit window: built (as the
+-- World has it, with power and roboport range), as ghosts, or hidden. Display only: no edit, never stored.
+function M.grid_display(t)
+  if not t.origin_id then return nil end
+  if t.show_underlay==false then return 'hidden' end
+  return t.grid_as=='ghost' and 'ghost' or 'built'
+end
+-- The flattened grid template under t, read without a copy (M.flatten keeps it per grid).
+local function grid_data(t)
+  local db=M.store()
+  return (db.preview_cache and db.preview_cache[t.origin_id]) or M.flatten(t.origin_id)
+end
+local function grid_rail(e)
+  local proto=prototypes.entity[e.name];local kind=proto and proto.type or ''
+  return kind:find('rail',1,true)~=nil and not kind:find('signal',1,true)
+end
+-- The parts of the built base grid that do not stand in t's area now: the player removed them to build there,
+-- or their spot was taken when the grid was built. A spot where the very same object stands (the template's own
+-- copy, or a reference's) is not missing. Returns nil where the grid is not built here.
+-- A part that did not stand when the grid was built (area.origin_out) counts only where it fits now. `record`
+-- (and an area built before this record existed) takes what is missing now as that record.
+function M.grid_missing(t,record)
+  local area=t.area
+  if M.grid_display(t)~='built' or not (area and area.origin_entities) then return nil end
+  local sf=M.store().collection_surface
+  local standing={}
+  for _,e in pairs(area.origin_entities) do if e.valid then standing[e.name..'@'..e.position.x..','..e.position.y]=true end end
+  record=record or area.origin_out==nil
+  if record then area.origin_out={} end
+  local out=area.origin_out
+  local missing={}
+  for _,e in ipairs(grid_data(t).entities or {}) do
+    local p={x=e.position.x+area.center.x,y=e.position.y+area.center.y}
+    local key=e.name..'@'..e.position.x..','..e.position.y
+    if S.inside(p,area.edit_bounds) and not standing[e.name..'@'..p.x..','..p.y] and not sf.find_entity(e.name,p) then
+      if record then out[key]=true
+      elseif not out[key] or fits_beside(sf,'player',e,p) then missing[#missing+1]=e end
+    end
+  end
+  return missing
+end
+-- How many missing grid parts could come back now, for the Restore button: {missing=n, free=n}, nil where the
+-- grid is not built here. A signal whose rail is missing too counts once its rail is back.
+function M.grid_restorable(t)
+  local missing=M.grid_missing(t);if not missing then return nil end
+  local sf=M.store().collection_surface;local c=t.area.center;local free=0
+  local rail_back=false
+  for _,e in ipairs(missing) do
+    if fits_beside(sf,'player',e,{x=e.position.x+c.x,y=e.position.y+c.y}) then free=free+1;if grid_rail(e) then rail_back=true end end
+  end
+  return {missing=#missing,free=free,rail_back=rail_back}
+end
+-- Why a grid part cannot come back: the template's own object, a built reference's, or nothing on its spot (a
+-- signal or a stop whose rail has no room).
+local function grid_blocker(t,e)
+  local area=t.area;local sf=M.store().collection_surface
+  local probe=sf.create_entity{name='entity-ghost',inner_name=e.name,position={x=e.position.x+area.center.x,y=e.position.y+area.center.y},
+    direction=e.direction or defines.direction.north,force='player'}
+  if not probe then return 'other' end
+  local foreign=area.excluded or {};local own,ref=false,false
+  for _,o in ipairs(sf.find_entities_filtered{area=probe.bounding_box}) do
+    if o.valid and o~=probe and o.type~='entity-ghost' and o.type~='character' and o.name~='fabric-editor-power' and o.prototype.selectable_in_game then
+      if foreign[S.entity_key(o)] then ref=true else own=true end
+    end
+  end
+  probe.destroy()
+  return own and 'own' or ref and 'ref' or 'other'
+end
+-- The grid row's two display switches. Showing the grid as ghosts or built also shows it when it was hidden.
+function M.toggle_grid(player,t)
+  if not t.origin_id then return end
+  t.show_underlay=t.show_underlay==false;M.underlay(player,t)
+end
+function M.toggle_grid_built(player,t)
+  if not t.origin_id then return end
+  local before=M.grid_display(t)
+  t.show_underlay=true
+  t.grid_as=(before=='built') and 'ghost' or nil -- hidden: the button is not pressed, a click builds
+  M.underlay(player,t)
+end
+-- "Restore grid": every part of the built base grid that is missing in t's area is built again where its spot is
+-- free now, the way the grid is built: rails first, then the rest, each only where it fits beside what stands
+-- (never a paste that replaces, fast-replaces or marks anything). The template's own objects and a reference's
+-- stay as they are; a part whose spot is taken stays out and is counted. Display only: no edit, nothing stored.
+-- Link roboports of the grid are not in it (Links.strip): they are built only as a link. Returns the line to say.
+-- *"wenn ich ein Template bearbeite und ich lösche Teile vom Grid, einfach weil es more convenient ist, dann hätte
+-- ich gerne irgendwie in dem Edit Template Window so einen Button RestoreGrid"* (Max, 2026-12-06)
+function M.restore_grid(player,t)
+  local display=M.grid_display(t)
+  if not display then return nil end
+  local origin=M.template(t.origin_id);local grid=origin and origin.name or 'the base grid'
+  if display~='built' then return 'The base grid is '..(display=='hidden' and 'hidden' or 'shown as ghosts')..' here: there is nothing built to restore.' end
+  live_excluded(t.area)
+  local missing=M.grid_missing(t)
+  if not missing then return nil end
+  if not missing[1] then return 'Nothing of '..grid..' is missing here.' end
+  local area=t.area;local sf=M.store().collection_surface;local force=player.force
+  local data=grid_data(t)
+  local restored,back={},{}
+  for _,rails in ipairs({true,false}) do
+    local kept={}
+    for _,e in ipairs(missing) do
+      if grid_rail(e)==rails and not back[e.entity_number] and fits_beside(sf,force,e,{x=e.position.x+area.center.x,y=e.position.y+area.center.y}) then kept[#kept+1]=e end
+    end
+    if kept[1] then
+      for _,x in ipairs(S.place(sf,force,{entities=kept,wires=data.wires},area.center,nil,'forced')) do
+        if x.valid then
+          if x.type=='entity-ghost' then x.destroy()
+          else
+            x.destructible=false;x.rotatable=false
+            area.excluded[S.entity_key(x)]=true;area.origin_entities[#area.origin_entities+1]=x;restored[#restored+1]=x
+          end
+        end
+      end
+      for _,e in ipairs(kept) do if sf.find_entity(e.name,{x=e.position.x+area.center.x,y=e.position.y+area.center.y}) then
+        back[e.entity_number]=true;area.origin_out[e.name..'@'..e.position.x..','..e.position.y]=nil
+      end end
+    end
+  end
+  -- Circuit wires between a part that came back and one that stood all along.
+  local by_number={}
+  for _,e in ipairs(data.entities or {}) do by_number[e.entity_number]=e end
+  local function at(n)
+    local e=by_number[n];if not e then return nil end
+    local x=sf.find_entity(e.name,{x=e.position.x+area.center.x,y=e.position.y+area.center.y})
+    return x and area.excluded[S.entity_key(x)] and x or nil
+  end
+  for _,w in ipairs(data.wires or {}) do
+    if (back[w[1]] or back[w[3]]) and not (back[w[1]] and back[w[3]]) then
+      local a,b=at(w[1]),at(w[3])
+      local from,to=a and a.get_wire_connector(w[2],true),b and b.get_wire_connector(w[4],true)
+      if from and to then pcall(function() from.connect_to(to,false) end) end
+    end
+  end
+  power_grid(player,area,restored)
+  M.underlay(player,t) -- a reference's piece refused for want of a grid rail gets its second look; conflicts again
+  local count=0;for _ in pairs(back) do count=count+1 end
+  local out={own=0,ref=0,other=0};local left=0
+  for _,e in ipairs(missing) do if not back[e.entity_number] then left=left+1;local why=grid_blocker(t,e);out[why]=out[why]+1 end end
+  local line=count>0 and ('Restored '..count..(count==1 and ' part' or ' parts')..' of '..grid) or ('No part of '..grid..' came back')
+  if left>0 then
+    local why={}
+    if out.own>0 then why[#why+1]='your own objects stand there' end
+    if out.ref>0 then why[#why+1]='a built reference stands there' end
+    if out.other>0 then why[#why+1]='the rail they need has no room' end
+    line=line..'; '..left..(left==1 and ' has' or ' have')..' no room: '..table.concat(why,', ')
+  end
+  return line..'.'
 end
 -- Where an object of one reference is refused by an object of another, both want the same ground and the player
 -- chooses which piece is built (M.choose_overlap). Each such spot is one row on the panel (area.overlaps). What
@@ -498,7 +663,7 @@ function M.underlay(player,t,previews)
   local area=t.area;if not area then return end
   clear_underlay(area)
   if t.origin_id then
-    if t.show_underlay~=false and area.built then place_origin(player,t) else clear_origin(area) end
+    if M.grid_display(t)=='built' and area.built then place_origin(player,t) else clear_origin(area) end
   end
   if area.built and area.origin_entities and area.blocked and area.blocked[1] then settle_blocked(player,t) end
   if area.built then collect_overlaps(t) end
@@ -509,11 +674,19 @@ function M.underlay(player,t,previews)
     area.wanted[#area.wanted+1]=snapshot
     for _,ghost in ipairs(G.show(M.store().collection_surface,snapshot,area.center)) do area.underlay[#area.underlay+1]=ghost end
   end
-  if t.show_underlay~=false then
-    for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='ghost' then
-      show(S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref))
-    end end
+  -- The base grid as ghosts, like a reference shown as ghosts: never the template's own, and what of the template
+  -- stands on a spot the grid needs is marked as a conflict.
+  if M.grid_display(t)=='ghost' and area.built then
+    local g={entities={}}
+    for _,e in ipairs(grid_data(t).entities or {}) do
+      if S.inside({x=e.position.x+area.center.x,y=e.position.y+area.center.y},area.edit_bounds) then g.entities[#g.entities+1]=e end
+    end
+    show(g)
   end
+  -- Each reference row says itself whether its reference is shown; the base grid's row hides only the grid.
+  for _,ref in ipairs(t.children) do if M.reference_display(t,ref)=='ghost' then
+    show(S.transform(M.flatten(ref.template_id,ref.slot_assignments),ref))
+  end end
   for _,layer in ipairs(Slots.author_layers(t,previews)) do show(layer.snapshot) end
   if area.blocked and area.blocked[1] then show({entities=S.copy(area.blocked)}) end -- objects of built references that did not fit: always shown, they are a conflict
   M.preview_conflicts(t)
@@ -962,13 +1135,26 @@ function M.complete_owners(cell)
   end
   return filled
 end
+-- Whether a cell's baseline was taken without tiles (built by robots, on the ground as it was). Its tiles are then
+-- no change in Instant build either: switching Instant build on listed every grass tile of a robot-built instance
+-- as a patch (sim, 2026-12-06). A save from before is read once: no tiles stored, and most of the square not the
+-- concrete floor that Instant build lays.
+local function tiles_ignored(db,cell)
+  if cell.tiles_ignored==nil then
+    local b=cell.bounds
+    local area=(b.right_bottom.x-b.left_top.x)*(b.right_bottom.y-b.left_top.y)
+    cell.tiles_ignored=#(cell.baseline.tiles or {})==0
+      and db.world_surface.count_tiles_filtered{area=b,name='refined-concrete',invert=true}*2>area or false
+  end
+  return cell.tiles_ignored
+end
 function M.scan_patches(cells)
   local db=M.store()
   for _,cell in ipairs(cells or db.cells) do
     if cell.baseline then
       scope_world_baseline(cell)
       local force=game.forces[db.force_index or 'player']
-      local current,observed,sources=S.capture(db.world_surface,force,cell.bounds,cell.center,nil,db.build_mode=='robots')
+      local current,observed,sources=S.capture(db.world_surface,force,cell.bounds,cell.center,nil,db.build_mode=='robots' or tiles_ignored(db,cell))
       ReferenceClaims.exclude_unlinked(current,observed,sources,cell.unlinked_units)
       adopt_legacy_world_baseline(cell,current,observed,sources)
       if M.capture_refill(cell) then complete_baseline(cell,current,observed) end
@@ -2347,6 +2533,12 @@ function M.run_task(player,task,background)
       cell.neighbor_left=job.neighbor_left[cell.id];cell.neighbor_fill_rev=1
     end
     local repair=M.capture_refill(cell)
+    -- Robots lay no floor: a baseline taken in robot mode holds no tiles, and later readings of it leave tiles out
+    -- in Instant build too (tiles_ignored). A full reading in Instant build holds the tiles again.
+    local partial=task.additions or (task.shadow and job.shadow_plans[cell.id])
+    if job.build_mode=='robots' then
+      if not cell.baseline or not partial then cell.tiles_ignored=true end
+    elseif not partial then cell.tiles_ignored=false end
     if task.shadow or not cell.baseline then cell.capture_rev=M.CAPTURE_REV end
     local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
     local additions=task.additions or (task.shadow and job.shadow_plans[cell.id])
@@ -3007,6 +3199,8 @@ local function robot_tick()
     if not active[id] and not scope.error and RobotBuilder.snapshot_ready(work,id) then
       local finalized,message=xpcall(function()
         if id==0 then
+          -- What was left out outside every instance is taken out of what Fabric remembers as built there.
+          if work.skipped and work.skipped[0] then M.settle_left_out(work) end
           db.world_outer_receipts=db.world_outer_receipts or {}
           for _,entry in pairs(requests and requests.removals or {}) do
             if entry.cell==0 then db.world_outer_receipts[entry.id]=nil end
@@ -3020,6 +3214,7 @@ local function robot_tick()
         RobotBuilder.retire_scope(work,id)
         work.scopes[id]=nil
         work.build_receipts[id]=nil
+        if work.skipped then work.skipped[id]=nil;if not next(work.skipped) then work.skipped=nil end end
       else
         scope.error=tostring(message)
         work.robot_conflict=scope.error
@@ -3057,6 +3252,34 @@ function M.finish_robot_work_instantly(player)
   local work=RobotBuilder.work()
   local done,left=RobotBuilder.complete_instantly(work)
   local db=M.store();db.instant_requested=player.index;db.instant_waited=nil
+  -- What could not be built is said where it is, with a map link and a red frame, as a finished Stitch says it.
+  local list,n,inside={},0,0
+  local surface=db.world_surface
+  for cell_id,cell in pairs(work and work.skipped or {}) do
+    for _,entry in pairs(cell) do
+      if not entry.said then
+        entry.said=true;n=n+1;if cell_id~=0 then inside=inside+1 end
+        local at=entry.spec.position
+        if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..entry.cause..')' end
+        storage.fabric_left_marks=storage.fabric_left_marks or {}
+        table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,
+          mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
+            left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
+      end
+    end
+  end
+  if n>0 then
+    table.sort(list)
+    player.print('[Fabric] '..n..(n==1 and ' part of the open robot plans has' or ' parts of the open robot plans have')
+      ..' no room and '..(n==1 and 'was' or 'were')..' left out. Nothing was removed for '..(n==1 and 'it' or 'them')..': '
+      ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
+      ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and press "Build it now" on that row. ' or '')
+      ..(n>inside and 'What lies outside an instance is tried again with the next Stitch.' or ''))
+  end
+  for _,kept in ipairs(work and work.left_there or {}) do
+    player.print('[Fabric] Left where it is, not removed: '..kept.id..(kept.cause and (' ('..tostring(kept.cause):gsub('[%w_%-/]+%.lua:%d+: ','')..')') or '')..'.')
+  end
+  if work then work.left_there=nil end
   return done,left
 end
 function M.retry_background_construction(cell)

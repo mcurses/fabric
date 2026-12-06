@@ -638,13 +638,48 @@ local function clear_marked_nature(ghost)
     end
   end
 end
+-- The landfill a shift-paste ordered under a ghost over water: the ghost stands only once its ground does.
+local function lay_ordered_ground(ghost)
+  for _,tile in ipairs(ghost.surface.find_entities_filtered{area=ghost.bounding_box,type='tile-ghost',force=ghost.force}) do
+    if tile.valid then tile.revive{raise_revive=true} end
+  end
+end
+
+-- A request that cannot be fulfilled at once is left out, like a part without room in Instant build: Fabric's
+-- ghost for it goes, nothing standing is removed, and the cell lists it as "No room" when its plan closes
+-- (Builder.left_out reads work.skipped); outside every instance it is tried again with the next Stitch.
+local function leave_out(work,requests,id,entry,cause)
+  if not cause then
+    local surface,force=game.surfaces[entry.surface],game.forces[entry.force]
+    local ok,found=false,nil
+    if surface and force then ok,found=pcall(Builder.in_the_way_now,surface,force,entry.spec,entry.center) end
+    -- Read now: a cause said while the plan waited may be gone (its rail stands since).
+    cause=(ok and found) or entry.cause or 'the game refuses it here'
+  end
+  work.skipped=work.skipped or {}
+  work.skipped[entry.cell]=work.skipped[entry.cell] or {}
+  local spec=S.copy(entry.spec)
+  spec.position=S.copy(entry.position)
+  work.skipped[entry.cell][id]={spec=spec,cause=tostring(cause)}
+  local ghost=entry.ghost
+  if ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.tags and ghost.tags[token_tag]==entry.token then ghost.destroy() end
+  remember(work,entry,'left_out',entry.unit)
+  if entry.unit then requests.ghost_units[entry.unit]=nil end
+  requests.builds[id]=nil
+  requests.ids_rev=(requests.ids_rev or 0)+1
+  if work.build_receipts[entry.cell] then work.build_receipts[entry.cell][id]=nil end
+end
+
 -- Sandbox only: fulfils every open request at once, in place of waiting for robots and materials, so that
--- the open plans can finish and the build mode can change. Returns how many requests were fulfilled and how many
--- could not be (their footprint is occupied, or the request is in conflict).
+-- the open plans can finish and the build mode can change. What cannot be built is left out (leave_out) and what
+-- could not be removed stays where it is; switching Instant build on is never refused as a whole: one rail signal
+-- that two references want on the same rail end kept Instance 6 of Max's save open for good, and Instant build
+-- could not be switched on (fuzz, 2026-12-06). Returns how many requests were fulfilled and how many were left out.
 function M.complete_instantly(work)
   local requests=work.robot_build
   local done,left=0,0
   work.instant_blocked=nil
+  work.left_there=nil
   if not requests then return done,left end
   -- A plan whose ghost was removed by hand is blocked until its order is issued again.
   M.retry(work)
@@ -673,6 +708,7 @@ function M.complete_instantly(work)
       local body
       if not entry.obsolete and not entry.conflict and entry.ghost and entry.ghost.valid then
         clear_marked_nature(entry.ghost)
+        lay_ordered_ground(entry.ghost)
         local _,revived=entry.ghost.revive{raise_revive=true}
         body=revived
       end
@@ -687,7 +723,34 @@ function M.complete_instantly(work)
       if body and body.valid then entry.body=body;entry.status='built';done=done+1 else left=left+1;work.instant_blocked=entry.id end
     end
   end
-  until left==0 or done==before or pass>=8
+  -- A part on ground not generated yet is ordered again once the ground is there.
+  for _,entry in pairs(requests.builds) do
+    if entry.status=='awaiting_chart' then local surface=game.surfaces[entry.surface];if surface then surface.force_generate_chunk_requests() end;break end
+  end
+  until left==0 or (done==before and pass>1) or pass>=8
+  -- What still does not stand is left out, and the plans close with the rest.
+  left=0;work.instant_blocked=nil
+  local ids={}
+  for id in pairs(requests.builds) do ids[#ids+1]=id end
+  table.sort(ids)
+  for _,id in ipairs(ids) do
+    local entry=requests.builds[id]
+    if entry.obsolete then
+      -- No longer wanted, and its removal was refused (it holds something): it stays where it is, Fabric's no more.
+      if shape(entry,entry.body) then
+        work.left_there=work.left_there or {}
+        work.left_there[#work.left_there+1]={id=id,cause=entry.conflict}
+      end
+      retire_build(work,requests,id,entry)
+    elseif not (entry.body and entry.ghost and not entry.ghost.valid and shape(entry,entry.body)) then
+      leave_out(work,requests,id,entry,entry.conflict)
+      left=left+1
+    elseif entry.conflict then
+      -- Built, but its settings could not be made the template's: it stays, and is left out as the template's own.
+      leave_out(work,requests,id,entry,entry.conflict)
+      left=left+1
+    end
+  end
   return done,left
 end
 
