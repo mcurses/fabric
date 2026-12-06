@@ -35,7 +35,10 @@ local function copy_recipient(op,pc,actor,pl)
  return false
 end
 local function log(kind,data)
- local s=S();s.sequence=s.sequence+1;Trace.push(s,'trace',{seq=s.sequence,tick=game.tick,kind=kind,data=data or {}},8192,'dropped_trace')
+ local s=S()
+ -- The trace once kept every post-extract's full mapping: 8192 of them grew a save's script data to 800 MB.
+ if not s.trace_slim then for _,t in pairs(s.trace)do if t.data and t.data.mapping then t.data={count=table_size(t.data.mapping)}end end;s.trace_slim=true end
+ s.sequence=s.sequence+1;Trace.push(s,'trace',{seq=s.sequence,tick=game.tick,kind=kind,data=data or {}},8192,'dropped_trace')
 end
 local function entity(e)
  return e and e.valid and {unit=e.unit_number,name=e.type=='entity-ghost' and e.ghost_name or e.name,ghost=e.type=='entity-ghost',surface=e.surface.index,position={x=e.position.x,y=e.position.y}} or nil
@@ -482,7 +485,7 @@ function M.init(api)
  if script.active_mods['0-things']then events.on_event('cooperative-blueprinting-v1-on_post_extract',function(e)
   local map={};for index,v in pairs(e.mapping or {})do if v.valid then map[tostring(index)]={unit=v.unit_number,name=v.name,surface=v.surface.index}end end
   post={tick=game.tick,blueprint=e.blueprint,mapping=map,entities=e.mapping}
-  log('post-extract',{mapping=map})
+  log('post-extract',{count=table_size(map)})
  end)end
  events.on_event(defines.events.on_player_setup_blueprint,function(e)
   local s=S();local p=game.get_player(e.player_index);local arm=s.arms[e.player_index];s.arms[e.player_index]=nil
