@@ -325,7 +325,8 @@ class Sim:
 #
 # Runs in Fabric's own Lua state. snap(name) records, under that name:
 #   own[id]   the own objects of every template rendered in the Template Library (what Stitch would store: R.capture)
-#   world     the objects standing in every instance square of the World (ghosts and plans left out)
+#   world     the objects standing in every instance square of the World (ghosts, plans and trains left out: a
+#             train drives by itself, and Max's save has one running)
 #   dirty[id] whether the template truly differs from what is stored (computed afresh, nothing written)
 # diff(a, b) answers, as JSON, what differs between two records.
 ORACLE = r"""
@@ -348,11 +349,12 @@ function __SIM.snap(name)
     end
   end
   local sf=db.world_surface;local world={}
+  local moving={locomotive=true,['cargo-wagon']=true,['fluid-wagon']=true,['artillery-wagon']=true}
   for _,c in ipairs(db.cells or {}) do
     if c.bounds then
       for _,e in pairs(sf.find_entities_filtered{area=c.bounds}) do
         if e.type~='character' and e.type~='entity-ghost' and e.type~='item-entity' and e.type~='construction-robot'
-          and e.type~='logistic-robot' and e.force.name~='Fabric Preview' and e.prototype.selectable_in_game then
+          and e.type~='logistic-robot' and not moving[e.type] and e.force.name~='Fabric Preview' and e.prototype.selectable_in_game then
           world[#world+1]=key(e.name,e.position,e.direction)
         end
       end
