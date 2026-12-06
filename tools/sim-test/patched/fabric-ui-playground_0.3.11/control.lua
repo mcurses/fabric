@@ -1202,6 +1202,7 @@ if script.active_mods['fabric-ui-test-driver'] then
     press=function(index,key_first)
       local p=game.get_player(index);local was=p.opened_gui_type==defines.gui_type.custom and p.opened
       local name=was and was.valid and was.name or nil
+      ---@diagnostic disable-next-line: missing-fields
       local key=function() script.get_event_handler('fabric-dismiss-character'){player_index=index,input_name='fabric-dismiss-character',tick=game.tick} end
       if key_first then key() end
       p.opened=nil
