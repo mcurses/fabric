@@ -275,6 +275,20 @@ lists them).
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
+- Robots get an instance's floor only once its parts stand (its robot plan closed), and never more than 400
+  tile ghosts wait in the whole World at a time; more are ordered as the robots lay them (`Floor.follow`,
+  `M.BUDGET` in `floor.lua`). A ghost scanner passes the network's wants on to the trains and lists at most 1000
+  ghosts, in no order: the 13 000 floor ghosts ordered at once in Instance 11 of Max's save filled that list
+  with concrete, the parts' items were never asked for, and the trains stood still. The budget is for the whole
+  World, not per network, because a scanner counts every ghost in its roboports' construction area, which
+  reaches far into the neighbouring squares; floors of several instances are therefore laid one after another.
+  Floor ghosts of an older version are taken back once (laid tiles stay) and ordered again by these rules
+  (`FLOOR_REV`). The link roboport stays until the floor stands: robots and concrete come over it. Every ghost
+  Fabric places for robots raises `script_raised_built`, so other mods learn of it at once; the scanner found
+  unraised ghosts only in its five-minute rescan. *"Wenn ich den Ghost Scanner angucke, der die Requests an
+  Cybersyn weiterleitet, dann steht ja immer so 300 Concrete und sonst nichts … Die meiste Zeit stehen die
+  Trains ruhig, obwohl das ganze Ding bei weitem noch nicht fertig ist"* (Max, 2026-12-06); *"well if you find
+  bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A new instance built by robots gets one link roboport, ever, toward one neighbour whose robots reach it
   (`link_ports.lua`). The player marks up to one roboport per side in the base grid (a switch per mark under
   "Neighbour links", an edit until Stitch); marked roboports are not built with the grid in the World. Created in
@@ -538,6 +552,8 @@ Max expects a test run to be polishing, not bug hunting. "Fixed" means seen work
   nothing for `b`). A set of objects is keyed by `unit_number` or name and position (`keyed` in `builder.lua`);
   every ignore set passed to `in_the_way` had ignored nothing.
 - `find_entities_filtered{position=p}` finds what covers p; with `radius` it finds what is centred near p.
+- A search cannot filter tile ghosts by their tile: `ghost_name` takes entity names only and a tile name stops the
+  game with "Unknown entity name". Find the tile ghosts and compare `ghost_name` in Lua (`Floor.waiting`).
 - A second rail ghost on a spot that already has one is refused, while ghosts of signals and train stops stack.
 - A rail signal or train stop passes `can_place_entity` only when its rail stands. An inserter passes it on a spot
   where an identical inserter stands, and the paste returns the standing one.
