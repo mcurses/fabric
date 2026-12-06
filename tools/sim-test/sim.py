@@ -617,7 +617,11 @@ def fuzz(sim, seed, episodes, steps, keep=False):
                     if kind == "select":
                         if not e.get("items"):
                             continue
-                        argument = rng.randint(1, len(e["items"]))
+                        # Picking the item already shown raises no event in the game: offer only the others.
+                        others = [i for i in range(1, len(e["items"]) + 1) if i != e.get("selected")]
+                        if not others:
+                            continue
+                        argument = rng.choice(others)
                         what = f'pick {e["items"][argument - 1]!r} in {label(e)}'
                     elif kind == "text":
                         argument = rng.choice(["Sim template", "x", "", "Trash sender", "ä/#[item=iron-plate]"])
