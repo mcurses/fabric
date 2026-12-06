@@ -204,6 +204,9 @@ function M.tick(dispatch,complete,rejected)
       if not task then
         job.finishing=true
         if job.button_progress and job.button_progress.valid then job.button_progress.destroy() end
+        -- What was left there is no template's any more: it is the instance's own, "Placed by hand". The World is
+        -- read again (only the instance on screen, lazily) so the list shows it now, not after the next change there.
+        if job.left and next(job.left) then job.world_dirty=true end
         complete(player,job)
         if job.left then
           local list={}
