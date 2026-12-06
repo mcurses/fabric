@@ -79,7 +79,10 @@ lists them).
 - The player is in the map editor whenever a template is open, no matter which button opened it. Every new way to
   open a template goes through the same switch (`sandbox(p)` in `control.lua`). Without it edits become ghosts and
   preview ghosts are invisible; this regressed once when new Edit buttons skipped it.
-- Edits are built at once. A template editor that shows the player's own edit as a ghost is broken.
+- Edits are built at once. A template editor that shows the player's own edit as a ghost is broken. One exception:
+  a roboport of the base grid marked as a neighbour link stands there as a ghost of the player's own force, still
+  the template's own (clicked, mined and counted as such, `Slots.own_under` and the cursor take it over a preview).
+  *"im Grid Template sind die Links immer als Ghosts angezeigt"* (Max, 2026-12-06)
 - Previews (slot previews, references added "Only as context") are visible as ghosts, never part of the template,
   never counted as "contains".
 - What a reference shows includes what was chosen for its slots: drawn with it, built with it, hidden with it,
@@ -213,6 +216,17 @@ lists them).
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
+- A new instance built by robots gets one link roboport, ever, toward one finished neighbour (`link_ports.lua`).
+  The player marks up to one roboport per side in the base grid (a switch per mark under "Neighbour links", an
+  edit until Stitch); marked roboports are not built with the grid in the World. Created in robot mode beside a
+  finished instance, the new one gets the mark facing that neighbour as a ghost, built and powered from the
+  neighbour's network; its status reads "Linked north to Instance 3 until built". Once every part stands, Fabric
+  marks it for deconstruction and says so in one line. The link is never a change, never captured by a Stitch,
+  never "Placed by hand", never replaces anything (a taken spot is reported with a map link), and is not put back
+  when the player removes it. No mark toward a finished neighbour: nothing is placed, and the player is told once.
+  *"wenn ich eine neue Cell mache, dann bleibt eine Verbindung in irgendeine Richtung immer connected, solange bis
+  das Grid Template komplett gebaut ist und dann wird es automatisch deconstructed"*, *"jede neue Cell kriegt nur
+  einen Link in eine Richtung, sonst wird es doppelt geliefert"* (Max, 2026-12-06)
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
