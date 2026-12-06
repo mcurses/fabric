@@ -269,6 +269,16 @@ lists them).
   das Grid Template komplett gebaut ist und dann wird es automatisch deconstructed"*, *"jede neue Cell kriegt nur
   einen Link in eine Richtung, sonst wird es doppelt geliefert"*, *"no link was created for instance 8 in the
   latest save"* (Max, 2026-12-06)
+- A robot plan closes once every step is built or left out; it never waits for good on a step nothing can finish.
+  A robot's build counts by every ghost it holds an order for, not only its first order (`construct_targets` in
+  `robot_orders.lua`): a robot that fetches the item from a chest beside the ghost picks it up and builds within
+  one tick, so its first order was the pickup, and 25 built parts of five instances in Max's save waited for good
+  ("cancelled or could not be proved"), no instance counted as finished and no link roboport retired. A step whose
+  ghost is gone counts as built when its object of the same kind, direction and force stands there; with nothing
+  there it is left out (map link in the chat, red frame, "No room" in its instance, tried again with the next
+  Stitch). A ghost the player turned stays his and its step is left out. Open plans of older saves are settled
+  once on load, with one line in the chat (`plan_repair_rev` in `robot_builder.lua`). *"well if you find bugs, fix
+  them, without additional confirmation from me"* (Max, 2026-12-04)
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
