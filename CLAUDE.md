@@ -218,6 +218,10 @@ lists them).
   (`slot_tuning.lua`), and the tuning pass wins. A control added to a row needs its room in both; the slot preview's
   Edit button stuck out of the window through two packages because only the first was changed.
 - A toggle shows its state: pressed in while on, and its tooltip says what is shown and what a click does.
+- "N pending changes" and whether a template has an unstitched edit come from one comparison of its references
+  (`R.refs_changed`): an unset switch and a switch set off are the same. The count compared them field by field,
+  so switching a reference part of the template and back left "1 pending changes" with nothing to stitch.
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A number on screen is computed from the data whenever its cache is gone, never read as 0 from a missing list.
   Every re-render drops the template's change list; showing a reference as built then made the editor say
   "0 pending changes" and grey out View Changes with no reason while 1 edit was pending. (Max, 2026-12-03:
@@ -282,7 +286,16 @@ lists them).
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
-  Whoopsie, das ist so, man kann halt jetzt nicht weiterspielen."* (Max, 2026-11-29)
+  Whoopsie, das ist so, man kann halt jetzt nicht weiterspielen."* (Max, 2026-11-29) This holds for the check a
+  world edit makes before it starts too: an object it may not remove stops it with a panel that says why, with
+  Retry, "Leave it there" and "Cancel" (nothing changed), never a rejection that tells the player to type
+  `/fabric retry` (`job.cancelable` in `jobs.lua`). A "Leave it there" choice lasts for the whole job, also for
+  the step that carries the removals out (`left_in_place` in `builder.lua`).
+- A Cybersyn2 train stop is kept only for deliveries still under way: Cybersyn2 keeps completed and failed
+  deliveries for 15 minutes, and they count for nothing (`active_deliveries` in `instant_retirement.lua`). The
+  reason names what holds it (a delivery under way, a station that cannot be read). Removing Universal request
+  from Bay spine stopped on a stop with 195 failed deliveries and one train waiting at a signal.
+  *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - A pole's power wire to the poles around it goes with the pole, however the pole is removed. The game draws that
   wire by itself when a pole is built, no template records it, and refusing it stopped every Instant removal of a
   slot that holds a substation ("it has a connection outside this change"). The game cannot tell that wire from one
@@ -382,7 +395,9 @@ lists them).
   resolve the issue? like a bbutton on the dialog?"* (Max, 2026-11-30) Every "Go there"
   goes through `world.go_there`: the spot is ringed for two seconds, and a click while the view already stands on it says so
   instead of doing nothing (fuzz). *"well if you find bugs, fix them, without additional confirmation from me"*
-  (Max, 2026-12-04)
+  (Max, 2026-12-04) A click on a reference row ("Click to locate and inspect") answers the same way: the reference
+  is outlined in orange, and a click while the view already stands on it says so (`locate` in `world.lua`); in
+  Exit lane a second click on Bay spine 1's row moved nothing and said nothing (fuzz).
 
 **Slots**
 
