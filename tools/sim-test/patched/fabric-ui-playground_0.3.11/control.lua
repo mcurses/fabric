@@ -602,7 +602,11 @@ handle_click=function(e)
     elseif a=='rebuild_instance' then R.rebuild_world(p);refresh(p,s)
     elseif a=='overlap_win' then
       local template=s.workspace=='collection' and s.parent_template
-      if template then R.choose_overlap(p,template,t.index,t.side);review.changes(template,true);refresh(p,s) end
+      if not template then p.print('[Fabric] Choosing a piece works in the template editor; open the template first.')
+      else
+        local said=R.choose_overlap(p,template,t.index,t.side);review.changes(template,true);refresh(p,s)
+        if said then p.print('[Fabric] '..said) end
+      end
     elseif a=='overlap_goto' then
       local template=s.parent_template;local area=s.workspace=='collection' and template and template.area
       local o=area and (area.overlaps or {})[t.index]

@@ -641,8 +641,14 @@ function M.overlap_at(t,entity)
   end
 end
 function M.choose_overlap(player,t,index,side)
-  local area=t.area;local o=area and (area.overlaps or {})[index];if not o then return end
+  local area=t.area;local o=area and (area.overlaps or {})[index]
   local refs={};for _,ref in ipairs(t.children) do refs[ref.id]=ref end
+  -- A row drawn before the spot changed (the reference removed, the piece built over) says so and is drawn anew.
+  if not o or not refs[o.ref] or not (o.against[1] and refs[o.against[1].ref]) then
+    if area then area.overlap_rev=(area.overlap_rev or 0)+1 end
+    return 'This spot has changed since the list was drawn; the list now shows what is there.'
+  end
+  local chosen=side=='blocked' and {ref=o.ref,key=o.key,name=o.name} or o.against[1]
   -- The winner goes into its reference's wins (stored, an edit), the loser into its drop (what the World leaves out).
   local function set(id,key,on)
     local ref=refs[id];if not ref then return end
@@ -668,6 +674,31 @@ function M.choose_overlap(player,t,index,side)
   end
   t.review_cache=nil
   M.render_editor(player,t,M.capture(t))
+  if undone or storage.fabric_job then return end
+  -- The chosen piece may still have no room: something that is not the other reference stands there (an own
+  -- object, the base grid, a third reference). Then the click says so instead of looking like nothing happened.
+  for i,b in ipairs(area.blocked or {}) do
+    if (area.blocked_ref or {})[i]==chosen.ref and M.overlap_key(b)==chosen.key then
+      -- What stood in its way when it was checked: the template's own objects come first (they are built before
+      -- any reference), so they are named first; the other reference's piece may only have filled the spot after.
+      local sf=M.store().collection_surface;local c=area.center;local own,other={},{}
+      local probe=sf.create_entity{name='entity-ghost',inner_name=b.name,position={x=b.position.x+c.x,y=b.position.y+c.y},
+        direction=b.direction or defines.direction.north,force='player'}
+      if probe then
+        for _,o in ipairs(sf.find_entities_filtered{area=probe.bounding_box}) do
+          if o.valid and o.type~='entity-ghost' and o.force.name~='Fabric Preview' and o.prototype.selectable_in_game then
+            local list=(area.excluded or {})[S.entity_key(o)] and other or own
+            list[#list+1]=o.name
+          end
+        end
+        probe.destroy()
+      end
+      local what=own[1] and ('your own '..own[1]..(#own>1 and (' and '..(#own-1)..' more of this template stand') or ' of this template stands')..' there (marked red)')
+        or other[1] and (other[1]..' of another reference or the base grid stands there')
+        or 'something else stands there'
+      return 'Chosen, but '..b.name..' of '..((refs[chosen.ref] or {}).name or 'its reference')..' still has no room here: '..what..'. It stays a ghost.'
+    end
+  end
 end
 function M.underlay(player,t,previews)
   local area=t.area;if not area then return end
