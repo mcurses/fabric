@@ -143,6 +143,35 @@ script.on_configuration_changed(function()
     db.build_mode=db.build_mode or 'robots'
   end
 end)
+-- The World is read again only where something changed and only where it is shown: reading an instance costs
+-- 50 to 280 ms (a blueprint of its square). Its change list is shown only for the instance under the camera (the
+-- World rows, the review panel, "Placed by hand"), and every render reads its instances itself first, so a changed
+-- instance stays queued until it is shown there. It waits until nothing has changed there for half a second (robots
+-- build in bursts), but never longer than ten seconds. A request for the whole World (s.world_dirty) queues every
+-- instance. Read all at once, every robot build and every pentapod dying in Max's save froze the game for 0.8 s.
+local SCAN_QUIET,SCAN_LATEST=30,600
+local function next_dirty_cell(p,s,tick)
+  local db=R.store()
+  if not db then return end
+  if s.world_dirty then
+    s.world_dirty=false
+    s.world_dirty_cells=s.world_dirty_cells or {}
+    for _,cell in ipairs(db.cells or {}) do s.world_dirty_cells[cell.id]={first=-SCAN_LATEST,last=-SCAN_LATEST} end
+  end
+  local dirty=s.world_dirty_cells
+  if not dirty then return end
+  local shown=s.camera_area and (p.gui.screen[ui.root] or s.override_selected or hand.is_open(p)) and s.camera_area.id
+  local found,known
+  for _,cell in ipairs(db.cells or {}) do
+    local d=dirty[cell.id]
+    if d then
+      known=true
+      if cell.id==shown and (tick-d.last>=SCAN_QUIET or tick-d.first>=SCAN_LATEST) then found=cell;dirty[cell.id]=nil end
+    end
+  end
+  if not known or not next(dirty) then s.world_dirty_cells=nil end
+  return found
+end
 events.on_event(defines.events.on_tick,function(e)
   if attach_test or (test_profile and script.test_arg=='unit') then return end
   if not storage.fabric_patches_rescanned and storage.players then
@@ -272,8 +301,8 @@ events.on_event(defines.events.on_tick,function(e)
         local drag=s.drag;s.drag=nil;if s.placement then s.placement.order=drag.preview;placement.restore_preview(p,s) else s.pending_order=drag end
         safe(p,function() ui.layout(p,s,nil,true) end)
       end
-      if e.tick%6==0 and s.workspace=='world' and not s.drag and not s.pending_order and not s.placement and s.world_dirty then
-        safe(p,function() R.scan_patches();s.world_dirty=false;if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end;hand.refresh(p,s) end)
+      if e.tick%6==0 and s.workspace=='world' and not s.drag and not s.pending_order and not s.placement and (s.world_dirty or s.world_dirty_cells) then
+        safe(p,function() local cell=next_dirty_cell(p,s,e.tick);if not cell then return end;R.scan_patches({cell});if p.gui.screen[ui.root] then ui.refresh_rows(p,s) end;if s.override_selected then review.show(p,s,s.override_selected) end;hand.refresh(p,s) end)
       end
     end
   end
@@ -798,13 +827,46 @@ events.on_event(defines.events.on_player_selected_area,function(e)
   local p=game.get_player(e.player_index);local s=storage.players and storage.players[e.player_index]
   if p and s then safe(p,function() hand.select(p,s,e) end) end
 end)
-local function mark_workspace_dirty(surface)
+-- Which instances a change in the World touches: those whose square holds one of the points. Reading an instance
+-- again costs 50 to 280 ms (a blueprint of its square), so a change outside every square reads nothing.
+local function cells_at(db,points)
+  local out={}
+  for _,cell in ipairs(db.cells or {}) do
+    local b=cell.bounds
+    if b then for _,p in ipairs(points) do
+      if p.x>=b.left_top.x-1 and p.x<=b.right_bottom.x+1 and p.y>=b.left_top.y-1 and p.y<=b.right_bottom.y+1 then
+        out[#out+1]=cell.id;break
+      end
+    end end
+  end
+  return out
+end
+local function mark_workspace_dirty(surface,entity,tiles)
   local db=R.store()
   if not db or not surface then return end
   local key=surface==db.world_surface and 'world_dirty' or surface==db.collection_surface and 'template_dirty'
   if not key then return end
+  local cells
+  if key=='world_dirty' and (entity or tiles) then
+    -- An instance holds only objects of the player's force: a pentapod dying or a tree mined there changes nothing
+    -- Fabric reads. In Max's save every such event read all five instances again (0.8 s).
+    if entity and entity.force.index~=game.forces[db.force_index or 'player'].index then return end
+    local points={}
+    if entity then points[1]=entity.position end
+    for _,t in ipairs(tiles or {}) do points[#points+1]=t.position end
+    cells=cells_at(db,points)
+    if not cells[1] then return end
+  end
   if storage.fabric_job then
     storage.fabric_job[key]=true
+  elseif cells then
+    for _,s in pairs(storage.players or {}) do
+      s.world_dirty_cells=s.world_dirty_cells or {}
+      for _,id in ipairs(cells) do
+        local d=s.world_dirty_cells[id]
+        if d then d.last=game.tick else s.world_dirty_cells[id]={first=game.tick,last=game.tick} end
+      end
+    end
   else
     for _,s in pairs(storage.players or {}) do s[key]=true end
   end
@@ -819,7 +881,7 @@ end
 
 events.on_event(defines.events.on_built_entity,function(e)
   local s=storage.players and storage.players[e.player_index]
-  if e.entity and e.entity.valid then mark_workspace_dirty(e.entity.surface) end
+  if e.entity and e.entity.valid then mark_workspace_dirty(e.entity.surface,e.entity) end
   local draft=s and s.placement
   if draft and draft.build and draft.built and not draft.queued and draft.build.tick==e.tick then
     draft.built[#draft.built+1]=e.entity
@@ -834,11 +896,13 @@ local function world_changed(e)
   if state and state.anchor_pick and e.gui_type==defines.gui_type.none then
     Slots.cancel(player,state);if player.gui.screen[ui.root] then ui.build(player,state) end
   end
-  local entity=e.entity or e.destination
+  local entity=e.entity or e.destination or e.ghost
+  -- Closing a window that shows no object changes nothing on the map.
+  if e.name==defines.events.on_gui_closed and not (entity and entity.valid) then return end
   local surface=entity and entity.valid and entity.surface
     or e.surface_index and game.surfaces[e.surface_index]
     or player and player.surface
-  mark_workspace_dirty(surface)
+  mark_workspace_dirty(surface,entity and entity.valid and entity or nil,e.tiles)
 end
 events.on_event({defines.events.on_player_mined_entity,defines.events.on_robot_mined_entity,defines.events.on_robot_built_entity,
   defines.events.on_entity_died,defines.events.on_player_rotated_entity,defines.events.on_entity_settings_pasted,
