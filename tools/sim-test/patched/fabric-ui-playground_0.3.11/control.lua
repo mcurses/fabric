@@ -27,6 +27,7 @@ local usages=require('usages')
 local Slots=require('slots')
 local slot_commands=require('__fabric-ui-playground__/slot_commands')
 local InstanceDelete=require('__fabric-ui-playground__/instance_delete')
+local dismiss=require('__fabric-ui-playground__/dismiss')
 Slots.bind_preview(world.clear)
 Slots.bind_picker(placement)
 local handle_click
@@ -277,6 +278,7 @@ events.on_event(defines.events.on_tick,function(e)
       end
       if e.tick%6==0 then safe(p,function() if W.select_camera(p,s) and p.gui.screen[ui.root] then ui.build(p,s) end end) end
       library.tick(p,s)
+      safe(p,function() dismiss.tick(p,s,e.tick,handle_click) end)
       if e.tick%6==0 then
         navigation.instance_status(p,s)
         if s.placement_edit_preview and not p.gui.screen[placement_editor.name] then world.clear(s) end
@@ -694,7 +696,20 @@ handle_click=function(e)
     ui.raise_rows(p,s)
   end)
 end
-events.on_event(defines.events.on_gui_click,handle_click)
+events.on_event(defines.events.on_gui_click,function(e)
+  handle_click(e)
+  -- A window opened by the click is the newest: E closes it first.
+  local p=not e.command and e.player_index and game.get_player(e.player_index)
+  local s=p and storage.players and storage.players[p.index]
+  if s and s.snapshot_schema then dismiss.sync(p,s) end
+end)
+-- E and Escape, as the player has them bound: confirms that a Fabric window the game just closed was closed by a key.
+for _,name in ipairs{'fabric-dismiss-character','fabric-dismiss-menu'} do
+  events.on_event(name,function(e)
+    local p=game.get_player(e.player_index);local s=p and storage.players and storage.players[p.index]
+    if s and participates(p) then safe(p,function() dismiss.key(p,s,handle_click) end) end
+  end)
+end
 events.on_event(defines.events.on_gui_hover,function(e)
   if not e.element.valid then return end
   local p=game.get_player(e.player_index);local s=storage.players and storage.players[p.index];if not s then return end
@@ -809,6 +824,7 @@ events.on_event(defines.events.on_gui_checked_state_changed,function(e)
 end)
 events.on_event(defines.events.on_gui_opened,function(e)
   local s=storage.players and storage.players[e.player_index]
+  if s then dismiss.opened(game.get_player(e.player_index),s,e) end
   if s and s.link_pick and e.entity then local p=game.get_player(e.player_index);safe(p,function() if R.links.select(p,s,e.entity,Slots.own_under) then refresh(p,s) end end);return end
   if s and s.anchor_pick and e.entity then local p=game.get_player(e.player_index);safe(p,function() local id=Slots.select(p,s,e.entity);if id then local button=p.gui.top.fabric_anchor_apply or p.gui.top.add{type='button',name='fabric_anchor_apply',visible=false,tags={action='anchor_apply'}};jobs.start(p,button,{id=id}) end end) end
 end)
@@ -922,6 +938,8 @@ end)
 local function world_changed(e)
   local player=e.player_index and game.get_player(e.player_index)
   local state=player and storage.players and storage.players[player.index]
+  -- E or Escape on a Fabric window closes it like its close button (dismiss.lua).
+  if e.name==defines.events.on_gui_closed and player and state and dismiss.closed(player,state,e,handle_click) then return end
   if player and state and state.link_pick and e.gui_type==defines.gui_type.none then
     state.link_pick=nil;if player.gui.screen[ui.root] then ui.build(player,state) end
   end
@@ -1179,6 +1197,24 @@ if script.active_mods['fabric-ui-test-driver'] then
     text=function(index,element) script.get_event_handler(defines.events.on_gui_text_changed){player_index=index,element=element} end,
     checked=function(index,element) script.get_event_handler(defines.events.on_gui_checked_state_changed){player_index=index,element=element} end,
     opened=function(index,entity) script.get_event_handler(defines.events.on_gui_opened){player_index=index,entity=entity} end,
+    -- E pressed: the game closes the opened GUI (on_gui_closed, raised by the engine) and the linked custom input
+    -- fires, in either order. Returns the name of the window that was the opened GUI.
+    press=function(index,key_first)
+      local p=game.get_player(index);local was=p.opened_gui_type==defines.gui_type.custom and p.opened
+      local name=was and was.valid and was.name or nil
+      local key=function() script.get_event_handler('fabric-dismiss-character'){player_index=index,input_name='fabric-dismiss-character',tick=game.tick} end
+      if key_first then key() end
+      p.opened=nil
+      if not key_first then key() end
+      return name
+    end,
+    -- The player opens an object while a Fabric window is the opened GUI (the engine raises closed, then opened).
+    open_entity=function(index,entity) local p=game.get_player(index);p.opened=entity;return p.opened_gui_type end,
+    opened_gui=function(index)
+      local p=game.get_player(index);local o=p.opened
+      return {type=p.opened_gui_type,name=p.opened_gui_type==defines.gui_type.custom and o and o.valid and o.name or nil,
+        entity=p.opened_gui_type==defines.gui_type.entity and o and o.valid and o.name or nil}
+    end,
     busy=function() return storage.fabric_job~=nil end,
     -- Test adapter uses the same saved command queue as GUI actions. It is not
     -- an agent integration and is absent from ordinary production profiles.

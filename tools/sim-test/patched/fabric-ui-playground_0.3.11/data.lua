@@ -30,6 +30,10 @@ data:extend({
   {type="custom-input", name="fabric-placement-down", key_sequence="DOWN", consuming="none"},
   -- A left click on a refused piece's ghost, where two references want the same ground: keep that piece.
   {type="custom-input", name="fabric-keep-piece", key_sequence="", linked_game_control="open-gui", consuming="none"},
+  -- E (the character screen) and Escape (the menu) as bound by the player: a Fabric window the game closed on one of
+  -- them is closed like its close button (dismiss.lua).
+  {type="custom-input", name="fabric-dismiss-character", key_sequence="", linked_game_control="open-character-gui", consuming="none"},
+  {type="custom-input", name="fabric-dismiss-menu", key_sequence="", linked_game_control="toggle-menu", consuming="none"},
 })
 
 data:extend({{type='sprite',name='fabric-ui-map-white',filename='__fabric-ui-playground__/graphics/map-white.png',width=64,height=64,scale=.5,flags={'gui-icon'}}})
