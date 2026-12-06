@@ -203,6 +203,13 @@ lists them).
 
 **The work queue**
 
+- What Fabric does every tick does not grow with the save: it reads what changed since the last tick, plus a
+  fixed share of the rest in turn. Construction robots are read from the logistic networks (`robot_orders.lua`),
+  and the whole surface is searched only every 300 ticks. The history follows only the actions that changed,
+  plus 128 others each tick. A robot request's object is read again in rounds of 200. Max's save had 8339 history
+  actions, 6774 open robot requests and 174 robots. Fabric took about 8 ms of every tick, with spikes up to 50 ms and
+  0.5 s on load. It now takes about 1.2 ms, with spikes up to 30 ms. *"rn its lagging again, latest save"*
+  (Max, 2026-12-06)
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
