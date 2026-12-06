@@ -12,6 +12,7 @@
 -- is laid only there; an instance whose tiles are read (built at once on concrete) got its floor when it was made.
 -- *"Ich dachte, der Concrete gehört zum Grid dazu. Warum wird der denn da gebaut und da nicht?"*,
 -- *"yes build the floor setting on the grid row"* (Max, 2026-12-06)
+local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
 local M={}
 
 M.CHOICES={
@@ -65,8 +66,9 @@ local function natural(name)
 end
 M.natural=natural
 
--- Lays TILE over the natural ground in BOUNDS: at once, or as tile ghosts for the robots. Returns how many.
-function M.lay(surface,force,bounds,tile,ghosts)
+-- Lays TILE over the natural ground in BOUNDS: at once, or as tile ghosts for the robots, at most MAX of them.
+-- Returns how many, and whether every spot of BOUNDS is now laid or ordered.
+function M.lay(surface,force,bounds,tile,ghosts,max)
   local ordered={}
   for _,g in ipairs(surface.find_entities_filtered{area=bounds,type='tile-ghost'}) do
     if g.valid then
@@ -83,13 +85,14 @@ function M.lay(surface,force,bounds,tile,ghosts)
     for i=1,#list,8192 do
       surface.set_tiles({table.unpack(list,i,math.min(#list,i+8191))},false,false,true,false)
     end
-    return #list
+    return #list,true
   end
-  local n=0
-  for _,entry in ipairs(list) do
-    if surface.create_entity{name='tile-ghost',inner_name=tile,position=entry.position,force=force} then n=n+1 end
+  local n,last=0,math.min(#list,max or #list)
+  for i=1,last do
+    -- Raised, so that other mods (a ghost scanner that passes the network's wants on to the trains) learn of it at once.
+    if surface.create_entity{name='tile-ghost',inner_name=tile,position=list[i].position,force=force,raise_built=true} then n=n+1 end
   end
-  return n
+  return n,last==#list
 end
 
 -- Whether the floor of CELL is still to be built: it was never laid there, or its tile ghosts still wait.
@@ -98,7 +101,51 @@ function M.waiting(db,cell)
   local tile=M.tile(grid);if not tile then return false end
   if cell.floor_laid==nil then return true end
   local force=game.forces[db.force_index or 'player']
-  return db.world_surface.count_entities_filtered{area=cell.bounds,type='tile-ghost',ghost_name=tile,force=force,limit=1}>0
+  -- A search cannot filter tile ghosts by their tile (`ghost_name` takes entity names only).
+  for _,g in ipairs(db.world_surface.find_entities_filtered{area=cell.bounds,type='tile-ghost',force=force}) do
+    if g.valid and g.ghost_name==tile then return true end
+  end
+  return false
+end
+
+-- Robots get the floor only after the parts, and only a few hundred tiles at a time. The network's wants reach the
+-- trains through a ghost scanner that lists at most so many ghosts (1000 by default), in no order: tens of
+-- thousands of floor ghosts filled that list with concrete, the parts' items were never asked for, and the trains
+-- stood still while the instance was far from done. So the floor of an instance is ordered once its robot plan is
+-- closed (every part stands or is left out), and no more than BUDGET floor ghosts wait in the whole World at a time
+-- (so in every network); more are ordered as the robots lay them. *"Wenn ich den Ghost Scanner angucke, der die
+-- Requests an Cybersyn weiterleitet, dann steht ja immer so 300 Concrete und sonst nichts … Die meiste Zeit stehen
+-- die Trains ruhig, obwohl das ganze Ding bei weitem noch nicht fertig ist"* (Max, 2026-12-06)
+M.BUDGET=400
+-- Raised when the floor rules for robots change: every floor ghost Fabric ordered by older rules is taken back once
+-- (laid tiles stay), and what is still missing is ordered again by the present rules.
+local FLOOR_REV=1
+function M.parts_stand(cell)
+  local work=RobotBuilder.work()
+  return cell.baseline~=nil and not (work and work.scopes and work.scopes[cell.id])
+end
+-- The tile ghosts that wait in the World, counted up to the budget: only squares Fabric ordered floor in are read.
+-- Every tile ghost takes a place on the scanner's list, whatever its tile, so all of them count.
+local function outstanding(db,force)
+  local total=0
+  for _,cell in ipairs(db.cells or {}) do
+    if cell.floor_open then
+      local n=db.world_surface.count_entities_filtered{area=cell.bounds,type='tile-ghost',force=force,limit=M.BUDGET-total}
+      if n==0 and cell.floor_laid~=nil then cell.floor_open=nil end
+      total=total+n
+      if total>=M.BUDGET then return total end
+    end
+  end
+  return total
+end
+-- Takes back the floor ghosts of an older version in one square, once (one square per call).
+local function trim(db,cell,tile,force)
+  local n=0
+  for _,g in ipairs(db.world_surface.find_entities_filtered{area=cell.bounds,type='tile-ghost',force=force}) do
+    if g.valid and g.ghost_name==tile then g.destroy();n=n+1 end
+  end
+  if n>0 then cell.floor_laid=nil;cell.floor_block=nil end
+  return n
 end
 
 -- The World follows the floor, one block of one instance square per call (the work does not grow with the save).
@@ -111,23 +158,38 @@ function M.follow(db,tracked)
   local robots=db.build_mode=='robots'
   local want=tile and (robots and tile..'@ghosts' or tile) or 'none'
   local force=game.forces[db.force_index or 'player']
+  if (db.floor_rev or 0)<FLOOR_REV then
+    db.floor_rev=FLOOR_REV
+    for _,cell in ipairs(db.cells or {}) do cell.floor_trim=true end
+  end
+  local room
   for _,cell in ipairs(db.cells or {}) do
+    if cell.floor_trim then
+      cell.floor_trim=nil
+      if tile and not (cell.baseline and tracked(cell)) and trim(db,cell,tile,force)>0 then return nil end -- a square still built by robots has no reading yet
+    end
     local done=cell.floor_laid==want or (robots and tile and cell.floor_laid==tile)
-    -- A square robots are still building has no reading yet; its floor is ordered beside the rest of its ghosts.
-    local building=robots and not cell.baseline
-    if (cell.baseline or building) and not done then
-      if not tile or (not building and tracked(cell)) then cell.floor_laid=want;cell.floor_block=nil
+    if not done and M.parts_stand(cell) then
+      if not tile or tracked(cell) then cell.floor_laid=want;cell.floor_block=nil
       else
+        if robots then room=room or math.max(0,M.BUDGET-outstanding(db,force)) end
+        -- The budget is spent: the robots lay what waits first. Nothing else is ordered meanwhile.
+        if robots and room==0 then return nil end
         local b=cell.bounds
         local columns=math.ceil((b.right_bottom.x-b.left_top.x)/BLOCK)
         local rows=math.ceil((b.right_bottom.y-b.left_top.y)/BLOCK)
         local i=cell.floor_block or 0
         local x=b.left_top.x+(i%columns)*BLOCK;local y=b.left_top.y+math.floor(i/columns)*BLOCK
-        local n=M.lay(db.world_surface,force,{left_top={x=x,y=y},right_bottom={x=math.min(x+BLOCK,b.right_bottom.x),y=math.min(y+BLOCK,b.right_bottom.y)}},tile,robots)
+        local n,whole=M.lay(db.world_surface,force,{left_top={x=x,y=y},right_bottom={x=math.min(x+BLOCK,b.right_bottom.x),y=math.min(y+BLOCK,b.right_bottom.y)}},tile,robots,room)
         local report=db.floor_report or {cells={},tiles=0,ghosts=robots,tile=tile,grid=grid.name}
         db.floor_report=report
-        if n>0 then report.tiles=report.tiles+n;if not report.cells[cell.name] then report.cells[cell.name]=true;report.cells[#report.cells+1]=cell.name end end
-        if i+1>=columns*rows then cell.floor_laid=want;cell.floor_block=nil else cell.floor_block=i+1 end
+        if n>0 then
+          if robots then cell.floor_open=true end
+          report.tiles=report.tiles+n;if not report.cells[cell.name] then report.cells[cell.name]=true;report.cells[#report.cells+1]=cell.name end
+        end
+        if whole then
+          if i+1>=columns*rows then cell.floor_laid=want;cell.floor_block=nil else cell.floor_block=i+1 end
+        end
       end
       return nil
     end
@@ -137,7 +199,7 @@ function M.follow(db,tracked)
   local names=report.cells
   local list=table.concat(names,', ',1,math.min(#names,4))..(#names>4 and (' and '..(#names-4)..' more') or '')
   return 'The floor of '..report.grid..' ('..caption(report.tile):lower()..') is '..(report.ghosts and 'ordered' or 'laid')
-    ..' in '..list..': '..report.tiles..' tiles'..(report.ghosts and ', as ghosts the robots build from the network' or '')
+    ..' in '..list..': '..report.tiles..' tiles'..(report.ghosts and (', as ghosts the robots build from the network once the parts stand, at most '..M.BUDGET..' waiting at a time') or '')
     ..'. Water and floors laid by hand stay as they are.'
 end
 return M
