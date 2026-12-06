@@ -814,6 +814,10 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   end
 end
 
+-- Why robots may not take this object away (nil when they may), and whether the player chose "Leave it there".
+function M.native_removal_reason(entity) return removal_blocker(entity,nil,true) end
+M.left_in_place=left_in_place
+
 function M.check_native_body(entity)
   local reason=removal_blocker(entity,nil,true)
   assert(not reason,'Fabric kept '..world_key(entity)..' because '..tostring(reason))

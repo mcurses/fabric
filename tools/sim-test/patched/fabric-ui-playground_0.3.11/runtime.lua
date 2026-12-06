@@ -1220,13 +1220,18 @@ function M.scan_patches(cells)
       end
       changes=standing
       -- What an open robot plan has built or removed so far is the plan's progress, not a patch by the player.
-      local built,removed=RobotBuilder.plan_units(RobotBuilder.work(),cell.id)
-      if next(built) or next(removed) then
+      -- A Discard by robots is such a plan too: what it marks for deconstruction and the ghosts it places.
+      local built,removed,planned=RobotBuilder.plan_units(RobotBuilder.work(),cell.id)
+      if next(built) or next(removed) or next(planned) then
         local own={}
         for _,c in ipairs(changes) do
-          local planned=(c.kind=='Added' and c.after_observation and built[c.after_observation.unit])
-            or (c.kind=='Deleted' and c.before_observation and removed[c.before_observation.unit])
-          if not planned then own[#own+1]=c end
+          local after=c.after_observation and c.after_observation.unit
+          local before=c.before_observation and c.before_observation.unit
+          local progress=(c.kind=='Added' and after and built[after])
+            or (after and removed[after])
+            or (c.kind=='Deleted' and before and removed[before])
+            or (c.kind=='Deleted' and c.before and planned[Builder.plan_key(c.before,cell.center)])
+          if not progress then own[#own+1]=c end
         end
         changes=own
       end
@@ -1505,28 +1510,132 @@ function M.hand_targets(cell)
   end)
   return out
 end
+-- Changes stitched as they stand: the build that follows the Stitch must find them as this instance's own, or it
+-- would leave the template's new objects out here as "the same object already stands there", and robots would
+-- be asked to build them a second time.
+local function keep_standing(cell,changes)
+  local job=storage.fabric_job
+  if not job then return end
+  job.world_dirty=true  -- the lists of the instance are read anew when the work is done
+  job.build_receipts=job.build_receipts or {}
+  local receipts=job.build_receipts[cell.id] or {};job.build_receipts[cell.id]=receipts
+  for _,c in ipairs(changes) do
+    local standing=not c.tile and c.after and S.find(M.store().world_surface,c.after,cell.center)
+    if standing then receipts[Builder.world_key(standing)]=standing end
+  end
+end
+-- A baseline object that robots built again (Discard by robots) is the instance's own object again: its record
+-- is bound to the new body, so it is no "Deleted" and no "Added". Bound only where the old body is gone or stands
+-- elsewhere (moved, and left there by "Leave it there": it then belongs to no template, it was placed by hand).
+local function rebind_rebuilt(cell,receipts)
+  if not (cell and cell.baseline and cell.observed and receipts and next(receipts)) then return end
+  local bound={}
+  for _,o in pairs(cell.observed) do if o.unit then bound[o.unit]=true end end
+  for _,e in ipairs(cell.baseline.entities or {}) do
+    local key=Builder.plan_key(e,cell.center)
+    local body=receipts[key]
+    if body and body.valid and body.unit_number and not bound[body.unit_number] then
+      local o=cell.observed[e.entity_number]
+      local old=o and o.unit and game.get_entity_by_unit_number(o.unit)
+      if not (old and old.valid and Builder.world_key(old)==key) then
+        cell.observed[e.entity_number]=S.observe(body)
+        bound[body.unit_number]=true
+      end
+    end
+  end
+end
+M.rebind_rebuilt=rebind_rebuilt
+-- Discard with robots: the instance goes back to its template the way robots build. What the player added is
+-- marked for deconstruction, what he removed or moved gets its ghost back, a turn or a setting is put back on the
+-- object itself (as robot plans copy settings). The same rules as every robot plan: what holds no fluid goes (items
+-- travel with the robots), fluid stops with "Leave it there". Everything is checked before anything changes.
+-- Max, 2026-12-06, on the Patches window that said Stitch and Discard are off while robots build:
+-- "i want that with robots too".
+local function robot_discard_now(player,task)
+  local db=M.store();local cell=db.cells[task.cell];local sf=db.world_surface;local force=player.force
+  assert(cell,'The instance of these changes is gone.')
+  local direct,removals,builds={},{},{}
+  for _,c in ipairs(task.changes) do
+    assert(not c.tile,'Robots cannot lay or take up floor tiles. Switch on Instant build to discard a floor change.')
+    local now=c.after and S.find(sf,c.after,cell.center)
+    assert(not ReferenceClaims.is_unlinked(cell.unlinked_units,now),'This patch targets an unlinked entity.')
+    if c.after_observation then
+      local current=now and S.observe(now)
+      assert(current and current.id==c.after_observation.id and current.unit==c.after_observation.unit,
+        'This patch is out of date. Reopen patch review and retry.')
+    end
+    local in_place=now and c.before and c.after_observation and c.before.name==c.after.name
+      and D.key(c.before)==D.key(c.after) and (c.before.quality or 'normal')==(c.after.quality or 'normal')
+    if in_place then direct[#direct+1]={c=c,target=now}
+    else
+      if now then
+        local id=Builder.world_key(now)
+        local reason=Builder.native_removal_reason(now)
+        if not Builder.left_in_place(id,reason) then
+          assert(not reason,'Fabric kept '..id..' because '..tostring(reason)..'.')
+          removals[#removals+1]={id=id,entity=now}
+        end
+      end
+      if c.before then builds[#builds+1]=c.before end
+    end
+  end
+  for _,d in ipairs(direct) do
+    local c,target=d.c,d.target
+    if (c.after.direction or 0)~=(c.before.direction or 0) then
+      target.direction=c.before.direction or 0
+      assert(target.direction==(c.before.direction or 0),'Factorio could not restore the entity rotation.')
+    end
+    local rotated=S.copy(c.after);rotated.direction=c.before.direction
+    if D.signature(rotated)~=D.signature(c.before) then restore_patch_settings(target,c.before,cell.center) end
+  end
+  local work=RobotBuilder.work(true)
+  work.build_receipts=work.build_receipts or {}
+  for _,r in ipairs(removals) do RobotBuilder.request_removal(work,r.id,r.entity,force,cell.id) end
+  if builds[1] then
+    local snapshot=S.empty();snapshot.entities={}
+    for i,e in ipairs(builds) do local copy=S.copy(e);copy.entity_number=i;snapshot.entities[i]=copy end
+    work.build_receipts[cell.id]=work.build_receipts[cell.id] or {}
+    RobotBuilder.request_build(work,sf,force,{snapshot=snapshot,center=cell.center,cell=cell.id},work.build_receipts[cell.id])
+  end
+  if removals[1] or builds[1] then
+    -- The instance's open plan closes once the robots are done; then the rebuilt objects are its own again.
+    work.force_index=force.index
+    local scope=work.scopes[cell.id]
+    if not scope then
+      scope={tasks={},shadow_plans={},configured=work.configured or {},build_receipts=work.build_receipts,build_mode='robots'}
+      work.scopes[cell.id]=scope
+    end
+    scope.tasks[#scope.tasks+1]={kind='robot_rebind',cell=cell.id}
+  end
+  M.scan_patches({cell})
+end
+local function robot_discard(player,cell,changes)
+  for _,c in ipairs(changes) do
+    if c.tile then
+      player.print('[Fabric] Discard refused: robots cannot lay or take up floor tiles. Switch on Instant build to discard a floor change. Nothing was changed.')
+      return
+    end
+  end
+  local task={kind='robot_discard',cell=cell.id,changes=S.copy(changes)}
+  if storage.fabric_job then queue(task);return end
+  local ok,err=pcall(robot_discard_now,player,task)
+  if not ok then player.print('[Fabric] Discard refused: '..tostring(err)) end
+end
 -- Stitches hand-built objects into one template: the player chose both the objects and the template.
 function M.stitch_hand(player,cell,target,changes)
   local own=S.copy(target.ref);own.slot_assignments=nil
-  -- The objects stay standing. The build that follows the Stitch must find them as this instance's own, or it
-  -- would leave the template's new objects out here as "the same object already stands there".
-  local job=storage.fabric_job
-  if job then
-    job.world_dirty=true  -- the list of what is still hand-built is read anew when the work is done
-    job.build_receipts=job.build_receipts or {}
-    local receipts=job.build_receipts[cell.id] or {};job.build_receipts[cell.id]=receipts
-    for _,c in ipairs(changes) do
-      local standing=not c.tile and S.find(M.store().world_surface,c.after,cell.center)
-      if standing then receipts[Builder.world_key(standing)]=standing end
-    end
-  end
+  -- The objects stay standing, with what they hold.
+  keep_standing(cell,changes)
   M.patch_action(player,cell,own,changes,true,true)
 end
 -- adopt: the changes are objects the player built by hand and now makes part of the template. They stay standing
 -- as they are (with what they hold); the template's rebuild finds them in place.
 function M.patch_action(player,cell,ref,changes,commit,adopt)
+  local robots=M.store().build_mode=='robots'
+  if robots and not commit then return robot_discard(player,cell,changes) end
   local what,why
-  if not adopt then what,why=world_change_blocker(cell,changes,commit) end
+  -- Robots take nothing away for a Stitch: the instance already stands as the template will say.
+  if not adopt and not robots then what,why=world_change_blocker(cell,changes,commit) end
   if what then
     player.print({'','[Fabric] ',commit and 'Stitch' or 'Discard',' refused: ',what,why,'. Nothing was changed.'})
     return
@@ -1570,7 +1679,14 @@ function M.patch_action(player,cell,ref,changes,commit,adopt)
     end
     local own=D.apply(t.snapshot,mapped)
     M.ensure_area(player,t);M.render_editor(player,t,own)
-    if not adopt then M.apply_world_changes(cell,changes,true);ref.patches={} end
+    -- With robots the changes stay standing as they are: the instance already stands as the template now says.
+    -- The robot plan that follows finds them as this instance's own (receipts), builds nothing here and takes
+    -- nothing away; the other instances get ghosts and deconstruction marks.
+    if robots and not adopt then keep_standing(cell,changes) end
+    if not adopt then
+      if not robots then M.apply_world_changes(cell,changes,true) end
+      ref.patches={}
+    end
     M.commit(player,t,own)
   else M.apply_world_changes(cell,changes,true);M.scan_patches() end
 end
@@ -2680,8 +2796,14 @@ function M.run_task(player,task,background)
         end
       end
     end
+  elseif task.kind=='robot_discard' then robot_discard_now(player,task)
+  elseif task.kind=='robot_rebind' then
+    local cell=db.cells[task.cell]
+    if cell then rebind_rebuilt(cell,job.build_receipts and job.build_receipts[cell.id]);M.scan_patches({cell}) end
   elseif task.kind=='baseline' then
     local cell=db.cells[task.cell]
+    -- What a Discard by robots built again is this instance's own object again (robot_discard_now).
+    if job.build_mode=='robots' and cell then rebind_rebuilt(cell,job.build_receipts and job.build_receipts[cell.id]) end
     M.update_instance_tag(player,cell)
     if job.neighbor_left and job.neighbor_left[cell.id] then
       cell.neighbor_left=job.neighbor_left[cell.id];cell.neighbor_fill_rev=1
@@ -3392,6 +3514,12 @@ local function robot_tick()
         RobotBuilder.retire_scope(work,id)
         work.scopes[id]=nil
         work.build_receipts[id]=nil
+        -- The instance's change list is read again once its robot work is done (a Stitch or Discard with robots
+        -- leaves it open until then); only an instance whose list is on screen is read.
+        if id~=0 then for _,s in pairs(storage.players or {}) do
+          s.world_dirty_cells=s.world_dirty_cells or {}
+          local d=s.world_dirty_cells[id];if d then d.last=game.tick else s.world_dirty_cells[id]={first=game.tick,last=game.tick} end
+        end end
         if work.skipped then work.skipped[id]=nil;if not next(work.skipped) then work.skipped=nil end end
       else
         scope.error=tostring(message)

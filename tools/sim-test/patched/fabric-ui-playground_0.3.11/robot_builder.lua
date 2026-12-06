@@ -914,11 +914,12 @@ end
 -- The unit numbers an open plan of this cell has built (or placed as a ghost) and has removed. Until the plan
 -- closes, the cell's baseline does not know them, so they would otherwise be listed as the player's patches.
 function M.plan_units(work,cell)
-  local built,removed={},{}
+  local built,removed,planned={},{},{}
   local requests=work and work.scopes[cell] and work.robot_build
-  if not requests then return built,removed end
-  for _,entry in pairs(requests.builds) do
+  if not requests then return built,removed,planned end
+  for id,entry in pairs(requests.builds) do
     if entry.cell==cell then
+      planned[id]=true
       if entry.unit then built[entry.unit]=true end
       if entry.body and entry.body.valid and entry.body.unit_number then built[entry.body.unit_number]=true end
     end
@@ -927,7 +928,7 @@ function M.plan_units(work,cell)
     if body.valid and body.unit_number then built[body.unit_number]=true end
   end
   for unit,entry in pairs(requests.removals) do if entry.cell==cell then removed[unit]=true end end
-  return built,removed
+  return built,removed,planned
 end
 
 -- What the robots would do first: the trees, rocks and cliffs a robot ghost was placed over are marked for
