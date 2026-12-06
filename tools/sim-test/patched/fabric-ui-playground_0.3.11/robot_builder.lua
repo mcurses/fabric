@@ -13,6 +13,23 @@ local function state(job)
   return job.robot_build
 end
 
+-- A robot request marks the trees, rocks and cliffs under its ghost for deconstruction (a shift-paste). When the
+-- ghost goes without being built, the marks go with it, unless another ghost of the force still stands on them.
+-- A deleted instance left 113 trees marked around its square with nothing left to build there.
+local nature={tree=true,['simple-entity']=true,cliff=true}
+function M.release_nature(ghost)
+  if not (ghost and ghost.valid and ghost.type=='entity-ghost') then return end
+  local surface,force=ghost.surface,ghost.force
+  for _,n in ipairs(surface.find_entities_filtered{area=ghost.bounding_box,to_be_deconstructed=true}) do
+    if n.valid and nature[n.type] then
+      local covered=false
+      for _,other in ipairs(surface.find_entities_filtered{area=n.bounding_box,type='entity-ghost',force=force}) do
+        if other~=ghost then covered=true;break end
+      end
+      if not covered then n.cancel_deconstruction(force) end
+    end
+  end
+end
 function M.work(create)
   local db=storage.fabric_snapshot
   if not db then return nil end
@@ -322,6 +339,7 @@ function M.reconcile_scope(work,cell,wanted,reconfigure)
         superseded=remove_obsolete_body(work,entry)
       elseif entry.ghost and entry.ghost.valid and Builder.world_key(entry.ghost)==id
         and entry.ghost.force.index==entry.force and entry.ghost.tags and entry.ghost.tags[token_tag]==entry.token then
+        M.release_nature(entry.ghost)
         entry.ghost.destroy{raise_destroy=true}
       end
       if superseded then retire_build(work,requests,id,entry) end
@@ -662,7 +680,7 @@ local function leave_out(work,requests,id,entry,cause)
   spec.position=S.copy(entry.position)
   work.skipped[entry.cell][id]={spec=spec,cause=tostring(cause)}
   local ghost=entry.ghost
-  if ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.tags and ghost.tags[token_tag]==entry.token then ghost.destroy() end
+  if ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.tags and ghost.tags[token_tag]==entry.token then M.release_nature(ghost);ghost.destroy() end
   remember(work,entry,'left_out',entry.unit)
   if entry.unit then requests.ghost_units[entry.unit]=nil end
   requests.builds[id]=nil
