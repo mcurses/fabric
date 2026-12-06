@@ -237,6 +237,10 @@ lists them).
   never the stored snapshot: three pasted constant combinators came out emptied and marked "#instanced", and Science Exporter listed
   "3 pending changes" while it had none. Every row of that list says what changed; the references' row names
   the reference changes in words and is no click target (it was an empty row that did nothing). *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
+  A Stitch makes what stands in the editor the stored state at once (`area.baseline`, `area.review_baseline`) and
+  the count says 0 at once, also while the World's work behind it is still running or stopped: the editor's
+  re-render waits in the queue behind that work, and a robot Stitch stopped on a storage tank left "1 pending
+  changes" on screen for what was already stored (fuzz, seed 33).
 - One fact, one place, one word. Before adding a label, ask what the row already says and through which control.
   A reference row says two things: whether the reference is part of the template (the word "(context)" behind
   its name when it is not) and how it is shown (the eye and the build button, nothing behind the name). Never a

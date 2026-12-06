@@ -380,7 +380,16 @@ handle_click=function(e)
     return slot_commands.execute(player,e.command)
   end
   if e.command and template_commands.supports(e.command.action) then
-    return template_commands.execute(assert(game.get_player(e.player_index),'Unknown player'),e.command)
+    template_commands.execute(assert(game.get_player(e.player_index),'Unknown player'),e.command)
+    -- The count of pending changes follows a Stitch at once, not only when the World's work behind it is done:
+    -- stopped there, the editor still said "1 pending changes" for what was already stored (fuzz, seed 33).
+    if e.command.action=='edit_commit' then
+      for _,p in pairs(game.players) do
+        local s=storage.players and storage.players[p.index]
+        if s and s.parent_template then ui.refresh_summary(p,s) end
+      end
+    end
+    return
   end
   if e.command and instance_commands.supports(e.command.action) then
     storage.fabric_job.result=instance_commands.execute(assert(game.get_player(e.player_index),'Unknown player'),e.command)

@@ -2827,6 +2827,14 @@ function M.commit(player,t,own_override,library_source)
   end
   M.store().preview_cache={}
   Versions.publish(t,own,t.children,dependencies)
+  -- What stands in the editor is now what is stored. Its re-render is queued behind the World's work, and the
+  -- count of pending changes must not wait for it: read against the old baseline (or from the list cached before
+  -- the Stitch) it said "1 pending changes" while the World's work stood stopped (fuzz, seed 33).
+  t.review_cache=nil
+  if not own_override and t.area and t.area.built then
+    t.area.baseline=M.signature(own)
+    t.area.review_baseline,t.area.review_observed=S.copy(own),nil
+  end
   Links.commit(player,t,own)
   local followed=Slots.reanchor(t)
   if #followed>0 then
