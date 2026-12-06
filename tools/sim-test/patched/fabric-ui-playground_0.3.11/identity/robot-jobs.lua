@@ -9,7 +9,9 @@ function J.poll()
  end
  local frame={tick=game.tick,robots={},surface_count=0}
  for si in pairs(surfaces)do local sf=game.surfaces[si];if sf then frame.surface_count=frame.surface_count+1
-  for _,order in ipairs(RobotOrders.orders(sf))do frame.robots[tostring(order.unit)]={target=order.target_unit,surface=si}end
+  -- A robot may hold orders for several ghosts (RobotOrders): every one of them is its job.
+  for _,order in ipairs(RobotOrders.orders(sf))do local key=tostring(order.unit);local job=frame.robots[key]
+   if job then job.targets[order.target_unit]=true else frame.robots[key]={target=order.target_unit,targets={[order.target_unit]=true},surface=si}end end
  end end
  storage.fabric_robot_jobs=frame
 end
@@ -17,10 +19,10 @@ function J.take(robot)
  local s=storage.fabric_robot_jobs;if not(s and robot and robot.valid)then return end
  local key=tostring(robot.unit_number);local job=s.robots[key];s.robots[key]=nil
  s.callbacks=(s.callbacks or 0)+1
- if job then return {tick=s.tick,robot=robot.unit_number,target=job.target,surface=job.surface}end
+ if job then return {tick=s.tick,robot=robot.unit_number,target=job.target,targets=job.targets,surface=job.surface}end
 end
 function J.matches(proof,ghost)
- if not(proof and proof.tick==game.tick and proof.target==ghost)then return false,{sample_tick=proof and proof.tick,callback_tick=game.tick,robot=proof and proof.robot,observed_target=proof and proof.target,required_target=ghost}end
+ if not(proof and proof.tick==game.tick and (proof.target==ghost or (proof.targets and proof.targets[ghost])))then return false,{sample_tick=proof and proof.tick,callback_tick=game.tick,robot=proof and proof.robot,observed_target=proof and proof.target,required_target=ghost}end
  return true
 end
 function J.snapshot()return storage.fabric_robot_jobs or{}end

@@ -34,7 +34,8 @@ function M.work(create)
   local db=storage.fabric_snapshot
   if not db then return nil end
   if create and not db.robot_work then
-    db.robot_work={build_receipts={},scopes={}}
+    -- New plans keep to the present rules from their start (tell_repair in M.await).
+    db.robot_work={build_receipts={},scopes={},plan_repair_rev=1}
   end
   return db.robot_work
 end
@@ -186,7 +187,11 @@ function M.tick()
     for _,order in ipairs(RobotOrders.orders(sf)) do
       if order.force==force.index then
         local entry=requests.ghost_units[order.target_unit]
-        if entry and not entry.body and order.target.valid and entry.ghost==order.target then orders[order.unit]=entry.unit end
+        if entry and not entry.body and order.target.valid and entry.ghost==order.target then
+          -- A robot may hold orders for several ghosts: the set of the ghosts' units.
+          orders[order.unit]=orders[order.unit] or {}
+          orders[order.unit][entry.unit]=true
+        end
       end
     end
     requests.previous_orders=requests.robot_orders
@@ -201,9 +206,13 @@ function M.robot_built(event)
   local token=event.tags and event.tags[token_tag]
   for _,frame in ipairs{requests.robot_orders,requests.previous_orders or {}} do
     if frame.tick and game.tick-frame.tick<=1 then
-      local unit=frame.targets[robot.unit_number]
-      local entry=unit and requests.ghost_units[unit]
-      if entry and token==entry.token then built(entry,event);return end
+      local units=frame.targets[robot.unit_number]
+      -- A save from before kept one unit per robot.
+      if type(units)=='number' then units={[units]=true} end
+      for unit in pairs(units or {}) do
+        local entry=requests.ghost_units[unit]
+        if entry and token==entry.token then built(entry,event);return end
+      end
     end
   end
   if token then
@@ -538,6 +547,91 @@ local function body_holds(entry,budget)
   return entry.body_ok
 end
 
+-- A request that cannot be fulfilled at once is left out, like a part without room in Instant build: Fabric's
+-- ghost for it goes, nothing standing is removed, and the cell lists it as "No room" when its plan closes
+-- (Builder.left_out reads work.skipped); outside every instance it is tried again with the next Stitch.
+local function leave_out(work,requests,id,entry,cause,keep_ghost)
+  if not cause then
+    local surface,force=game.surfaces[entry.surface],game.forces[entry.force]
+    local ok,found=false,nil
+    if surface and force then ok,found=pcall(Builder.in_the_way_now,surface,force,entry.spec,entry.center) end
+    -- Read now: a cause said while the plan waited may be gone (its rail stands since).
+    cause=(ok and found) or entry.cause or 'the game refuses it here'
+  end
+  work.skipped=work.skipped or {}
+  work.skipped[entry.cell]=work.skipped[entry.cell] or {}
+  local spec=S.copy(entry.spec)
+  spec.position=S.copy(entry.position)
+  work.skipped[entry.cell][id]={spec=spec,cause=tostring(cause)}
+  local ghost=entry.ghost
+  if not keep_ghost and ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.tags and ghost.tags[token_tag]==entry.token then M.release_nature(ghost);ghost.destroy() end
+  remember(work,entry,'left_out',entry.unit)
+  if entry.unit then requests.ghost_units[entry.unit]=nil end
+  requests.builds[id]=nil
+  requests.ids_rev=(requests.ids_rev or 0)+1
+  if work.build_receipts[entry.cell] then work.build_receipts[entry.cell][id]=nil end
+end
+
+-- What a plan left out is said where it is, once: a line in the chat with map links and a red frame on each spot
+-- (the frame goes once the object stands, jobs.sweep_marks). HEAD opens the line.
+function M.say_left_out(work,players,head)
+  local list,n,inside={},0,0
+  local surface=storage.fabric_snapshot and storage.fabric_snapshot.world_surface
+  if not (surface and surface.valid) then return 0 end
+  for cell_id,cell in pairs(work and work.skipped or {}) do
+    for _,entry in pairs(cell) do
+      if not entry.said then
+        entry.said=true;n=n+1;if cell_id~=0 then inside=inside+1 end
+        local at=entry.spec.position
+        if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..entry.cause..')' end
+        storage.fabric_left_marks=storage.fabric_left_marks or {}
+        table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,
+          mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
+            left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
+      end
+    end
+  end
+  if n==0 then return 0 end
+  table.sort(list)
+  local text='[Fabric] '..head(n)..' Nothing was removed for '..(n==1 and 'it' or 'them')..': '
+    ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
+    ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and press "Build it now" on that row. ' or '')
+    ..(n>inside and 'What lies outside an instance is tried again with the next Stitch.' or '')
+  for _,player in pairs(players) do player.print(text) end
+  return n
+end
+
+-- The object a step asked for, standing where its ghost was: of the same kind, direction, quality and force, and no
+-- other step's. A robot that fetched the item from a chest beside the ghost built it before its order could be
+-- read (RobotOrders), and Max's save kept 25 such parts open for good; the game's own record of what stands decides,
+-- with the same identity rules as a proved build.
+local function standing(requests,entry)
+  local surface=game.surfaces[entry.surface]
+  if not surface then return end
+  for _,entity in ipairs(surface.find_entities_filtered{position=entry.position,name=entry.spec.name}) do
+    if shape(entry,entity) then
+      for _,other in pairs(requests.builds) do
+        if other~=entry and other.body==entity then return end
+      end
+      return entity
+    end
+  end
+end
+
+-- Open plans of a save from before this rule are settled once by themselves, and the player is told in one line.
+local PLAN_REV=1
+local function tell_repair(work,adopted,lost)
+  if work.plan_repair_rev==PLAN_REV then return end
+  work.plan_repair_rev=PLAN_REV
+  if adopted+lost==0 then return end
+  local force=game.forces[work.robot_build.force]
+  local text='[Fabric] The open robot plans of this save were repaired: '
+    ..(adopted>0 and (adopted..(adopted==1 and ' part that robots had built counts' or ' parts that robots had built count')..' as built') or '')
+    ..(adopted>0 and lost>0 and ', and ' or '')
+    ..(lost>0 and (lost..(lost==1 and ' part whose ghost was gone was' or ' parts whose ghost was gone were')..' left out (listed below)') or '')..'.'
+  for _,player in pairs(force and force.players or {}) do player.print(text) end
+end
+
 function M.await(job,passive)
   local requests=job.robot_build
   if not requests then return true end
@@ -547,8 +641,19 @@ function M.await(job,passive)
   local ids=ordered_ids(requests)
   -- A key read within the last round (as many calls as it takes to read them all) is not read again.
   local budget={left=KEY_READS,oldest=game.tick-math.ceil(#ids/KEY_READS)*15}
+  local lost,adopted={},0
   for _,id in ipairs(ids) do
     local entry=requests.builds[id]
+    -- The ghost is gone and nothing proved is built from it: what stands there of the asked kind is the step's.
+    if entry and not entry.obsolete and not entry.conflict and entry.ghost and not entry.ghost.valid
+      and not (entry.body and entry.body.valid and body_holds(entry,budget)) then
+      local body=standing(requests,entry)
+      if body then
+        entry.body,entry.keys_body,entry.adopted=body,nil,game.tick
+        remember(job,entry,'built_unproved',body.unit_number)
+        adopted=adopted+1
+      end
+    end
     if not entry then
       -- A request retired without a new order: the cached order is rebuilt next time.
       requests.ids_rev=(requests.ids_rev or 0)+1
@@ -569,12 +674,23 @@ function M.await(job,passive)
     else
       progress.construction_pending=progress.construction_pending+1
       if entry.ghost and not entry.ghost.valid then
-        local detail=entry.unproved_tick and ' The native callback lacked a matching robot order.' or ''
+        -- Its ghost was removed (by the player, the game, or built over) and nothing of its kind stands: left out
+        -- like a part without room, never a plan that waits for good.
         entry.status='canceled_or_unproved'
-        blocked=blocked or 'Exact construction of '..id..' was cancelled or could not be proved.'..detail
+        lost[#lost+1]=id
       elseif entry.ghost and ghost_changed(entry,budget) then
-        entry.status='changed_ghost'
-        blocked=blocked or 'The exact construction ghost for '..id..' was changed.'
+        if Builder.world_key(entry.ghost)==entry.id then
+          -- Only the tag was lost (another mod rewrote the ghost's tags): it is put back, and the step goes on.
+          local tags=entry.ghost.tags or {}
+          tags[token_tag]=entry.token
+          entry.ghost.tags=tags
+          entry.ghost_changed=nil
+          entry.status='requested_ghost'
+        else
+          -- The ghost was turned or replaced on the map: it is the player's now and stays; the step is left out.
+          entry.status='changed_ghost'
+          lost[#lost+1]=id
+        end
       elseif entry.ghost then
         availability(entry,false)
       else
@@ -591,7 +707,23 @@ function M.await(job,passive)
       end
     end
   end
+  for _,id in ipairs(lost) do
+    local entry=requests.builds[id]
+    local changed=entry.status=='changed_ghost'
+    progress.construction_pending=progress.construction_pending-1
+    leave_out(job,requests,id,entry,changed and 'its ghost was changed on the map' or nil,changed)
+  end
+  tell_repair(job,adopted,#lost)
+  if lost[1] then
+    local force=game.forces[requests.force]
+    M.say_left_out(job,force and force.players or {},function(n)
+      return n..(n==1 and ' part of the robot plans was' or ' parts of the robot plans were')
+        ..' left out: '..(n==1 and 'its ghost is' or 'their ghosts are')..' gone and nothing was built.'
+    end)
+  end
   for _,entry in pairs(requests.removals) do
+    -- Gone without a robot's mining callback (destroyed, or removed by a script): gone is what was asked.
+    if not entry.entity.valid and not entry.mined_tick then entry.mined_tick=game.tick end
     if entry.mined_tick and not entry.entity.valid then
       progress.deconstruction_completed=progress.deconstruction_completed+1
       entry.status='mined'
@@ -661,31 +793,6 @@ local function lay_ordered_ground(ghost)
   for _,tile in ipairs(ghost.surface.find_entities_filtered{area=ghost.bounding_box,type='tile-ghost',force=ghost.force}) do
     if tile.valid then tile.revive{raise_revive=true} end
   end
-end
-
--- A request that cannot be fulfilled at once is left out, like a part without room in Instant build: Fabric's
--- ghost for it goes, nothing standing is removed, and the cell lists it as "No room" when its plan closes
--- (Builder.left_out reads work.skipped); outside every instance it is tried again with the next Stitch.
-local function leave_out(work,requests,id,entry,cause)
-  if not cause then
-    local surface,force=game.surfaces[entry.surface],game.forces[entry.force]
-    local ok,found=false,nil
-    if surface and force then ok,found=pcall(Builder.in_the_way_now,surface,force,entry.spec,entry.center) end
-    -- Read now: a cause said while the plan waited may be gone (its rail stands since).
-    cause=(ok and found) or entry.cause or 'the game refuses it here'
-  end
-  work.skipped=work.skipped or {}
-  work.skipped[entry.cell]=work.skipped[entry.cell] or {}
-  local spec=S.copy(entry.spec)
-  spec.position=S.copy(entry.position)
-  work.skipped[entry.cell][id]={spec=spec,cause=tostring(cause)}
-  local ghost=entry.ghost
-  if ghost and ghost.valid and ghost.type=='entity-ghost' and ghost.tags and ghost.tags[token_tag]==entry.token then M.release_nature(ghost);ghost.destroy() end
-  remember(work,entry,'left_out',entry.unit)
-  if entry.unit then requests.ghost_units[entry.unit]=nil end
-  requests.builds[id]=nil
-  requests.ids_rev=(requests.ids_rev or 0)+1
-  if work.build_receipts[entry.cell] then work.build_receipts[entry.cell][id]=nil end
 end
 
 -- Sandbox only: fulfils every open request at once, in place of waiting for robots and materials, so that

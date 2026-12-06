@@ -12,10 +12,19 @@ local M={}
 local cache={tick=-1,surfaces={}}
 local CHECK_EVERY,FULL_FOR=300,3600
 
-local function construct_target(robot)
-  local order=robot.robot_order_queue[1]
-  local target=order and order.type==defines.robot_order_type.construct and order.target
-  if target and target.valid and target.type=='entity-ghost' then return target end
+-- Every ghost the robot has an order to build, not only its first order: a robot that fetches the item from a
+-- chest beside the ghost picks it up and builds within the same tick, so its first order read at the start of that
+-- tick was the pickup. Proved by the first order only, 25 parts of 5 instances in Max's save stood built while their
+-- plans waited for good ("cancelled or could not be proved").
+local function construct_targets(robot)
+  local targets
+  for _,order in ipairs(robot.robot_order_queue) do
+    local target=order.type==defines.robot_order_type.construct and order.target
+    if target and target.valid and target.type=='entity-ghost' then
+      targets=targets or {};targets[#targets+1]=target
+    end
+  end
+  return targets
 end
 
 local function from_networks(surface)
@@ -52,7 +61,7 @@ local function read(surface)
     robots,seen=from_networks(surface)
     if game.tick%CHECK_EVERY==0 then
       for _,robot in ipairs(surface.find_entities_filtered{type='construction-robot'}) do
-        if not seen[robot.unit_number] and construct_target(robot) then
+        if not seen[robot.unit_number] and construct_targets(robot) then
           storage.fabric_robot_full_scan[surface.index]=game.tick+FULL_FOR
           log('[Fabric] A construction robot outside every known logistic network has a construction order on '
             ..surface.name..'; robot orders are read by a full search there for '..FULL_FOR..' ticks.')
@@ -64,15 +73,16 @@ local function read(surface)
   end
   local list={}
   for _,robot in ipairs(robots) do
-    local target=construct_target(robot)
-    if target then list[#list+1]={robot=robot,unit=robot.unit_number,force=robot.force.index,target=target,
-      target_unit=target.unit_number} end
+    for _,target in ipairs(construct_targets(robot) or {}) do
+      list[#list+1]={robot=robot,unit=robot.unit_number,force=robot.force.index,target=target,
+        target_unit=target.unit_number}
+    end
   end
   return list
 end
 
--- The robots on SURFACE whose first order is to build a ghost, as {robot, unit, force, target, target_unit}; read
--- once per tick. A target may be built later in the same tick: read its unit from target_unit, test target.valid.
+-- The construction orders of the robots on SURFACE, one row per ghost a robot is to build, as {robot, unit, force,
+-- target, target_unit}; a robot with several orders has several rows. Read once per tick. A target may be built later in the same tick: read its unit from target_unit, test target.valid.
 function M.orders(surface)
   if cache.tick~=game.tick then cache={tick=game.tick,surfaces={}} end
   local list=cache.surfaces[surface.index]

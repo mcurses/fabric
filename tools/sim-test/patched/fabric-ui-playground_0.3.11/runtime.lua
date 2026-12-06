@@ -3308,29 +3308,10 @@ function M.finish_robot_work_instantly(player)
   local done,left=RobotBuilder.complete_instantly(work)
   local db=M.store();db.instant_requested=player.index;db.instant_waited=nil
   -- What could not be built is said where it is, with a map link and a red frame, as a finished Stitch says it.
-  local list,n,inside={},0,0
-  local surface=db.world_surface
-  for cell_id,cell in pairs(work and work.skipped or {}) do
-    for _,entry in pairs(cell) do
-      if not entry.said then
-        entry.said=true;n=n+1;if cell_id~=0 then inside=inside+1 end
-        local at=entry.spec.position
-        if #list<6 then list[#list+1]=entry.spec.name..' at [gps='..at.x..','..at.y..','..surface.name..'] ('..entry.cause..')' end
-        storage.fabric_left_marks=storage.fabric_left_marks or {}
-        table.insert(storage.fabric_left_marks,{name=entry.spec.name,x=at.x,y=at.y,
-          mark=rendering.draw_rectangle{color={1,0.2,0.15},width=4,surface=surface,time_to_live=36000,
-            left_top={at.x-0.6,at.y-0.6},right_bottom={at.x+0.6,at.y+0.6}}})
-      end
-    end
-  end
-  if n>0 then
-    table.sort(list)
-    player.print('[Fabric] '..n..(n==1 and ' part of the open robot plans has' or ' parts of the open robot plans have')
-      ..' no room and '..(n==1 and 'was' or 'were')..' left out. Nothing was removed for '..(n==1 and 'it' or 'them')..': '
-      ..table.concat(list,'; ')..(n>#list and ('; and '..(n-#list)..' more') or '')..'. '
-      ..(inside>0 and 'An instance lists what it lacks as "No room" under its changes: clear the spot and press "Build it now" on that row. ' or '')
-      ..(n>inside and 'What lies outside an instance is tried again with the next Stitch.' or ''))
-  end
+  RobotBuilder.say_left_out(work,{player},function(n)
+    return n..(n==1 and ' part of the open robot plans has' or ' parts of the open robot plans have')
+      ..' no room and '..(n==1 and 'was' or 'were')..' left out.'
+  end)
   for _,kept in ipairs(work and work.left_there or {}) do
     player.print('[Fabric] Left where it is, not removed: '..kept.id..(kept.cause and (' ('..tostring(kept.cause):gsub('[%w_%-/]+%.lua:%d+: ','')..')') or '')..'.')
   end
