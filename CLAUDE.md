@@ -330,6 +330,15 @@ lists them).
   request from Instance 3 with a delivery under way, its train stop and Cybersyn2 combinator stood there and
   "Placed by hand" still said "nothing" until the player changed something there. *"well if you find bugs, fix
   them, without additional confirmation from me"* (Max, 2026-12-04)
+- Every action works with robots as with Instant build; build mode never switches a control off. Stitch from an
+  instance's Patches stores the change and leaves that instance standing as it is (`keep_standing` in
+  `runtime.lua`); the other instances get ghosts and deconstruction marks. Discard puts the instance back through
+  robots (`robot_discard`): what the player added or moved is marked, what he removed or changed gets ghosts, a
+  turn or a setting is put back at once, and the same removal rules hold as for every robot plan (fluid stops,
+  with "Leave it there"). What was placed by hand is never touched: a ghost whose spot it takes waits, shown as a
+  "Waits" row. The objects robots build are bound to the template again (`rebind_rebuilt`), and the change list is
+  read again when the robot work closes. The Patches window said "Stitch and Discard are off while robots
+  build", in orange. *"i want that with robots too"* (Max, 2026-12-06)
 - A Cybersyn2 train stop is kept only for deliveries still under way: Cybersyn2 keeps completed and failed
   deliveries for 15 minutes, and they count for nothing (`active_deliveries` in `instant_retirement.lua`). The
   reason names what holds it (a delivery under way, a station that cannot be read). Removing Universal request
