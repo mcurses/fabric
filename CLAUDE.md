@@ -148,6 +148,15 @@ lists them).
   more convenient ist, dann hätte ich gerne irgendwie in dem Edit Template Window so einen Button RestoreGrid oder
   sowas."*, *"Show grid only as ghosts. Damit haben wir eine komplette Grid-Zeile, die mehrere Funktionen hat."*
   (Max, 2026-12-06)
+- The floor belongs to the grid: refined concrete or none, one switch on the Base grid row (`grid.floor`,
+  `floor.lua`). Changing it is an edit (one pending change, stored for the grid by Stitch, undone by Discard), and
+  every instance on the grid follows by itself in both build modes: Instant build lays the tiles, robots get tile
+  ghosts, also while they still build the square. Only natural ground and landfill are floored; water, an ordered
+  tile ghost and a floor anyone laid stay. "None" stops laying, it never takes a laid floor away. The floor is no
+  change, never "Placed by hand", and a link roboport retires only once it stands. Instant build laid concrete and
+  robots none, so Science Exporter's robot-built instances stood on grass; older saves get the floor ordered once,
+  said in one line. *"Ich dachte, der Concrete gehört zum Grid dazu. Warum wird der denn da gebaut und da nicht?"*,
+  *"yes build the floor setting on the grid row"* (Max, 2026-12-06)
 - Whether a reference is part of the template is its own switch on the row (pressed in: part of it), apart from
   how it is shown. It is an edit like any other: one pending change, stored by Stitch, undone by switching back or
   Discard; the World follows at Stitch. A new reference starts as context: baking one in is the rarer wish and is
