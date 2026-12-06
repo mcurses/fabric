@@ -95,7 +95,8 @@ function M.plan(R,db,cell,force,keep_hand)
         if by_hand and not ghost then plan.by_hand=plan.by_hand+1 end
         if not (by_hand and keep_hand) then
           plan.going[#plan.going+1]=e
-          if ghost then plan.planned=plan.planned+1 else
+          -- A floor tile ghost goes too but is no part: 25600 of them would drown the count of planned parts.
+          if ghost then if e.type~='tile-ghost' then plan.planned=plan.planned+1 end else
             plan.objects=plan.objects+1
             local held=holds(e)
             if held then plan.holding=plan.holding+1;plan.first_holding=plan.first_holding or (e.name..' ('..held..')') end
