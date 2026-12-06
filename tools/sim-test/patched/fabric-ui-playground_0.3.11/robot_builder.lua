@@ -239,6 +239,12 @@ function M.request_removal(job,id,entity,force,cell)
     position=entity.position,prototype=entity.name,quality=entity.quality.name,
     status='requested_demolition',issued_tick=game.tick,mark_owned=true,issuing=true}
   requests.removals[unit]=entry
+  if entity.type=='infinity-container' then
+    -- It conjures its contents and robots could never empty it: removed at once, nothing is lost with it.
+    entry.issuing=nil;entry.mined_tick=game.tick
+    assert(entity.destroy{raise_destroy=true},'Fabric could not remove '..id)
+    return
+  end
   local ok,ordered=pcall(entity.order_deconstruction,force)
   entry.issuing=nil
   if not ok or not ordered then

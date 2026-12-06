@@ -743,7 +743,11 @@ local function removal_blocker(entity, allowed_wires, native, already_owned, ins
   -- stored robots and items. Instant removal cannot meet that contract.
   local native_rail = native and native_rail_pieces[entity.name]
   local native_stop = native and entity.name == 'train-stop'
-  local native_policy = native and (native_removable[entity.type] or entity.name == 'roboport' or native_rail or native_stop)
+  -- An infinity chest conjures its contents, so robots could never empty it: the robot plan removes it at once
+  -- (RobotBuilder.request_removal), and nothing is lost with it. Refused, a Stitch of Provider block (mall) that
+  -- deleted one stopped in robot mode (sim of Max's save, 2026-12-06).
+  local native_infinity = native and entity.type == 'infinity-container'
+  local native_policy = native and (native_removable[entity.type] or entity.name == 'roboport' or native_rail or native_stop or native_infinity)
   local instant_policy, instant_rail
   if instant then instant_policy, instant_rail = InstantRetirement.policy(entity) end
   if instant_rail and not entity.can_be_destroyed() then return 'Factorio cannot safely remove the rail' end
