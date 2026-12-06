@@ -193,9 +193,9 @@ end
 local function db() return storage.fabric_snapshot end
 -- An instance is finished when its robot plan is closed and its floor laid: every part of it stands, and the
 -- grid's floor (floor.lua) is down. This decides when its own link retires; it does not decide which neighbour may
--- build the link (see `network` below). The floor is ordered only after the parts and a few hundred tiles at a time
--- (floor.lua), so the link stays through it: the robots and the concrete that lay it come over the link, as they
--- came for the parts, and the new square's own network may hold no robots of its own when the link goes.
+-- build the link (see `network` below). The floor is ordered only after the parts (floor.lua), and the link stays
+-- through it: the robots and the concrete that lay it come over the link, as they came for the parts, and the new
+-- square's own network may hold no robots of its own when the link goes.
 function M.finished(cell)
   return Floor.parts_stand(cell) and not Floor.waiting(db(),cell)
 end
