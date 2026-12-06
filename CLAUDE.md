@@ -98,7 +98,9 @@ lists them).
 - Adding a reference shows where it lands before it lands. A fixed position (Cell origin) offers the rotation in
   the dialog; "Place freely" removes the preview at the fixed position and puts the template itself at the cursor,
   where R rotates it. Only where nothing is built at once (robots, an attached save) is a spot selected instead,
-  with the rotation from the dialog. *"Jetzt habe ich den Ghost immer noch an der Stelle … Hab aber kein Preview,
+  with the rotation from the dialog. The row of the reference not added yet shows it too when clicked: the dialog
+  comes forward, the preview is switched on and the camera goes to the landing spot, or it says what is still to
+  choose (`placement.locate`); it did nothing (fuzz; *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)). *"Jetzt habe ich den Ghost immer noch an der Stelle … Hab aber kein Preview,
   wo ich es eigentlich gerade hinplace."* (Max, 2026-12-02)
 - Placing a reference freely never costs the template an object. The game pastes the cursor's template before
   Fabric sees it, and a shift-build replaces what is in the way; the template's own objects are therefore the
@@ -150,7 +152,10 @@ lists them).
   piece becomes the ghost. Clicking back undoes the choice without a trace. The choice is an edit on the reference
   rows (`wins`, stored by Stitch, undone by Discard), and the World leaves out exactly the pieces that lost
   (`drop`), so the editor and the World agree. The loser is placed last, so the winner's own rails stand first
-  (a signal needs its rail). The panel lists the spots with "Go there". *"I want to choose the piece that wins"*,
+  (a signal needs its rail). The panel lists the spots with "Go there". A choice that cannot be carried out says why: the chosen piece still
+  has no room (the template's own objects stand there), or the row is older than the spot and is drawn anew
+  (`choose_overlap` returns the reason); Bay spine's rail in Science Exporter was chosen, stayed a ghost under own
+  inserters, and the click looked like nothing (fuzz; *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)). *"I want to choose the piece that wins"*,
   *"ich will es auswählen können, nicht Rails over win uh over Signals"*, *"I want to choose the piece on the map
   … I click the rail and say keep this one"* (Max, 2026-12-03)
 - Every piece the editor refuses where two references overlap is left out in the World too (`drop`), chosen or
@@ -205,7 +210,11 @@ lists them).
 - A number on screen is computed from the data whenever its cache is gone, never read as 0 from a missing list.
   Every re-render drops the template's change list; showing a reference as built then made the editor say
   "0 pending changes" and grey out View Changes with no reason while 1 edit was pending. (Max, 2026-12-03:
-  *"yes build 1–4 and fix those five"*; `sim.py` now checks the count after every gesture.)
+  *"yes build 1–4 and fix those five"*; `sim.py` now checks the count after every gesture.) The list behind
+  "View Changes" compares against the same reading of the stored template as the count (`area.review_baseline`),
+  never the stored snapshot: three pasted constant combinators came out emptied and marked "#instanced", and Science Exporter listed
+  "3 pending changes" while it had none. Every row of that list says what changed; the references' row names
+  the reference changes in words and is no click target (it was an empty row that did nothing). *"well if you find bugs, fix them, without additional confirmation from me"* (Max, 2026-12-04)
 - One fact, one place, one word. Before adding a label, ask what the row already says and through which control.
   A reference row says two things: whether the reference is part of the template (the word "(context)" behind
   its name when it is not) and how it is shown (the eye and the build button, nothing behind the name). Never a
@@ -231,17 +240,24 @@ lists them).
 - The World's parts in another order are the same World: the robot plan compares them as a set and has no work
   for them. Moving a slot reorders an instance's parts, and the plan saw every object as changed, so Instant build
   could not be switched on again ("could not confirm every placed entity").
-- A new instance built by robots gets one link roboport, ever, toward one finished neighbour (`link_ports.lua`).
-  The player marks up to one roboport per side in the base grid (a switch per mark under "Neighbour links", an
-  edit until Stitch); marked roboports are not built with the grid in the World. Created in robot mode beside a
-  finished instance, the new one gets the mark facing that neighbour as a ghost, built and powered from the
-  neighbour's network; its status reads "Linked north to Instance 3 until built". Once every part stands, Fabric
-  marks it for deconstruction and says so in one line. The link is never a change, never captured by a Stitch,
-  never "Placed by hand", never replaces anything (a taken spot is reported with a map link), and is not put back
-  when the player removes it. No mark toward a finished neighbour: nothing is placed, and the player is told once.
+- A new instance built by robots gets one link roboport, ever, toward one neighbour whose robots reach it
+  (`link_ports.lua`). The player marks up to one roboport per side in the base grid (a switch per mark under
+  "Neighbour links", an edit until Stitch); marked roboports are not built with the grid in the World. Created in
+  robot mode, the new one gets the mark facing a neighbour as a ghost, built and powered from that neighbour's
+  network; its status reads "Linked north to Instance 3 until built". Once every part stands, Fabric marks it for
+  deconstruction and says so in one line. The link is never a change, never captured by a Stitch, never "Placed by
+  hand", never replaces anything, and is not put back when the player removes it.
+  A neighbour qualifies by its network, not its robot plan: a roboport in its square, with construction robots,
+  whose construction area covers the mark's spot. A closed plan was asked for, and in Max's save every plan waited
+  on a few inserters the game had cancelled, so Instance 8 beside a fully working Instance 3 got none.
+  While the link cannot be placed (no mark toward a neighbour, no network reaching it yet, a taken spot) it waits:
+  the reason is said once in the chat and stands in the instance status ("No link roboport yet"), and it is placed
+  the moment it can, also when the player marks a roboport later. An instance whose own roboports already share a
+  network with a neighbour needs none. Saves from before ask once for every instance still being built.
   *"wenn ich eine neue Cell mache, dann bleibt eine Verbindung in irgendeine Richtung immer connected, solange bis
   das Grid Template komplett gebaut ist und dann wird es automatisch deconstructed"*, *"jede neue Cell kriegt nur
-  einen Link in eine Richtung, sonst wird es doppelt geliefert"* (Max, 2026-12-06)
+  einen Link in eine Richtung, sonst wird es doppelt geliefert"*, *"no link was created for instance 8 in the
+  latest save"* (Max, 2026-12-06)
 - A failed step never leaves the UI dead without saying why and offering a way out on screen.
 - Stopped work always offers a way on that does not need the obstacle gone ("Leave it there"), beside Retry.
   A stop the player cannot leave is not an error message, it ends the session. *"Das ist nicht nur so ein
@@ -311,7 +327,10 @@ lists them).
 - A control that is enabled does something visible, or says why not. A control that cannot work is greyed out with
   the reason in its tooltip. A click while Fabric builds or is stopped says so at the cursor and brings the
   stopped panel forward; it returned without a word, and the fuzz found two dozen such silent clicks in Max's
-  stopped save. A button that needs typed input stays grey until the field has some ("Bind Game blueprint"; "Apply placement" until both offsets are numbers).
+  stopped save. A button that needs typed input stays grey until the field has some ("Apply placement" until both offsets are numbers),
+  and until what was typed can work: "Bind Game blueprint" until exactly one writable blueprint in the Game library
+  has that label and no edit is pending, with the reason in its tooltip (`label_problem` in `blueprint_records.lua`);
+  it was enabled for any text and failed with "Game blueprint record is missing" (fuzz).
   A button that would open what is already open is grey and says it is open ("Edit Bay spine" while Bay spine
   is in the Edit window, and its tab at the top; "Template Library" while the player is there with nothing open; "+ New Category" while its pop-up is open). A name that only opens
   something when there is something (a slot's name with patches) is clickable only then. A button whose check
