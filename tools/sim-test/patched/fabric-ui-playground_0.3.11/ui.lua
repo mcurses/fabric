@@ -631,14 +631,48 @@ function M.build(player, state)
   components.meta_bar(player)
   navigation.show(player,state)
   if state.workspace=="world" and state.world_camera_mode then
-    local subject=root.add{type="flow",direction="horizontal"}
-    subject.style.height=24; subject.style.vertical_align="center"
-    subject.add{type="label",caption=state.camera_area and ((state.camera_area.icon and ("[img="..state.camera_area.icon.."] ") or "")..state.camera_area.name) or "Outside instance areas",
-      style="bold_label"}
-    if state.camera_area then
-      subject.add{type="sprite-button",sprite="utility/rename_icon",
-        style="mini_button_aligned_to_text_vertically_when_centered",
-        tags={action="metadata_open"},tooltip="Edit instance name"}
+    local subject=root.add{type="flow",name="instance_subject",direction="horizontal"}
+    subject.style.height=24; subject.style.vertical_align="center"; subject.style.width=ROW_WIDTH
+    -- Deleting an instance takes it and everything on its square out of the World: it asks in this row, no pop-up.
+    -- (Max, 2026-12-06: "Das müsste eigentlich auch so in dem Edit Instance Window einen Delete-Button geben für
+    -- die gesamte Instance.")
+    local cell=state.camera_area
+    local ask=cell and state.instance_delete_ask and state.instance_delete_ask.cell==cell.id and state.instance_delete_ask
+    if ask then
+      local n=ask.objects
+      local what=n..(n==1 and ' object' or ' objects')
+      local hand=ask.by_hand>0 and (', '..ask.by_hand..' of them placed by hand') or ''
+      local planned=(ask.planned or 0)>0 and (', and '..ask.planned..' planned '..(ask.planned==1 and 'part' or 'parts')..' not built yet') or ''
+      local how=ask.robots and 'Robots take them away; the instance is gone at once.' or 'They are removed at once.'
+      local held=ask.holding>0 and ('\n'..ask.holding..(ask.holding==1 and ' object holds' or ' objects hold')..' items or fluid, e.g. '
+        ..ask.first_holding..(ask.robots and '; robots take it along.' or '; Fabric stops there and offers "Leave it there".')) or ''
+      local question=subject.add{type='label',caption='Delete '..cell.name..'?',style='bold_label',
+        tooltip='Deletes '..cell.name..' and everything on its square: '..what..hand..planned..'. '..how
+          ..' What a neighbour reaches into the square stays. The square becomes free land.'..held}
+      question.style.font_color={1,0.63,0.1};question.style.width=ask.by_hand>0 and 110 or 200
+      question.style.maximal_width=ask.by_hand>0 and 110 or 200
+      local yes=subject.add{type='button',caption='Delete',style='red_button',tags={action='instance_delete',id=cell.id,keep_hand=false},
+        tooltip='Delete '..cell.name..' with all '..what..' on its square'..(ask.by_hand>0 and ', also what was placed by hand' or '')..'.'}
+      yes.style.width=ask.by_hand>0 and 64 or 92;yes.style.height=24
+      if ask.by_hand>0 then
+        local keep=subject.add{type='button',caption='Keep hand-placed',tags={action='instance_delete',id=cell.id,keep_hand=true},
+          tooltip='Delete '..cell.name..', but leave '..(ask.by_hand==1 and 'the object' or ('the '..ask.by_hand..' objects'))..' placed by hand standing where '..(ask.by_hand==1 and 'it is.' or 'they are.')}
+        keep.style.width=136;keep.style.height=24
+      end
+      local no=subject.add{type='button',caption='Cancel',tags={action='instance_delete_cancel'},tooltip='Keep '..cell.name..'.'}
+      no.style.width=ask.by_hand>0 and 70 or 92;no.style.height=24
+    else
+      subject.add{type="label",caption=cell and ((cell.icon and ("[img="..cell.icon.."] ") or "")..cell.name) or "Outside instance areas",
+        style="bold_label"}
+      if cell then
+        subject.add{type="sprite-button",sprite="utility/rename_icon",
+          style="mini_button_aligned_to_text_vertically_when_centered",
+          tags={action="metadata_open"},tooltip="Edit instance name"}
+        local gap=subject.add{type="empty-widget"};gap.style.horizontally_stretchable=true
+        local delete=subject.add{type="sprite-button",sprite="utility/trash",style="tool_button_red",
+          tags={action="instance_delete_ask"},tooltip="Delete "..cell.name.." and everything on its square, as if it had never been created. Asks first."}
+        delete.style.width=24;delete.style.height=24;delete.style.padding=0
+      end
     end
   end
   if state.workspace=="collection" then

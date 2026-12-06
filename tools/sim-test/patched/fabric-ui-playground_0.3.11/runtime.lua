@@ -10,6 +10,7 @@ local InstantRetirement=require('__fabric-ui-playground__/instant_retirement')
 local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
 local ReferenceClaims=require('__fabric-ui-playground__/reference_claims')
 local Links=require('__fabric-ui-playground__/link_ports')
+local InstanceDelete=require('__fabric-ui-playground__/instance_delete')
 local M={}
 local function queue(task)
   local job=storage.fabric_job
@@ -930,6 +931,7 @@ local function cell_layers(cell)
   end
   return layers
 end
+M.cell_layers=cell_layers
 function M.neighbors()
   local db=M.store()
   for _,cell in ipairs(db.cells) do
@@ -2323,6 +2325,7 @@ function M.run_task(player,task,background)
           transfers[id]=entity
         end
       end,request,owns)
+  elseif task.kind=='delete_instance' then InstanceDelete.run(M,player,task,job)
   elseif task.kind=='world_fresh' then
     local cell=db.cells[task.cell]
     local transfers=job.transferred_outer and job.transferred_outer[cell.id]
@@ -3033,12 +3036,21 @@ function M.create_instance(player,position)
       return nil
     end
   end
-  local cell={id=id,name='Instance '..id,center=center,bounds=bounds,left_top=bounds.left_top,right_bottom=bounds.right_bottom,items={},groups={}}
+  -- A new instance takes the lowest number no instance has: deleting Instance 2 frees its name.
+  local taken={};for _,other in ipairs(db.cells) do taken[other.name]=true end
+  local number=1;while taken['Instance '..number] do number=number+1 end
+  local cell={id=id,name='Instance '..number,center=center,bounds=bounds,left_top=bounds.left_top,right_bottom=bounds.right_bottom,items={},groups={}}
   cell.items[1]=prepare_ref{id=db.next_ref,template_id=db.world_origin,origin=true,x=0,y=0};db.next_ref=db.next_ref+1
   db.cells[id]=cell
   Links.created(player,cell)
   cell.border=rendering.draw_rectangle{surface=db.world_surface,left_top=bounds.left_top,right_bottom=bounds.right_bottom,color={.2,.9,1},width=2}
   M.rebuild_world(player);return cell
+end
+-- Deletes an instance and everything on its square, as if it had never been created (instance_delete.lua).
+function M.delete_instance(player,id,keep_hand)
+  local db=M.store();local cell=assert(db.cells[id],'Fabric cannot find that instance any more.')
+  queue{kind='delete_instance',center={x=cell.center.x,y=cell.center.y},keep_hand=keep_hand or false}
+  M.rebuild_world(player)
 end
 -- Templates stitched before anchors followed their objects: repaired once, each said to the player.
 function M.repair_anchors(player)

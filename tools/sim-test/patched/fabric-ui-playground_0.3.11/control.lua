@@ -26,6 +26,7 @@ local template_commands=require('template_commands')
 local usages=require('usages')
 local Slots=require('slots')
 local slot_commands=require('__fabric-ui-playground__/slot_commands')
+local InstanceDelete=require('__fabric-ui-playground__/instance_delete')
 Slots.bind_preview(world.clear)
 Slots.bind_picker(placement)
 local handle_click
@@ -81,7 +82,7 @@ local function close_children(p,s)
   end
   s.slot_picker=nil
   -- A delete question or a name being typed belongs to the slot row it stands in: it ends with the window's content.
-  s.slot_delete_ask=nil;s.slot_rename=nil;s.remove_ask=nil
+  s.slot_delete_ask=nil;s.slot_rename=nil;s.remove_ask=nil;s.instance_delete_ask=nil
   if s.anchor_pick then Slots.cancel(p,s) end
   s.link_pick=nil
 end
@@ -117,6 +118,11 @@ local function tick_job()
         end
       end
       local migration=p.gui.top.fabric_neighbor_upgrade;if migration then migration.destroy() end
+      local gone=job.deleted_instance
+      if gone then
+        p.print('[Fabric] '..gone.name..' deleted: '..gone.objects..(gone.objects==1 and ' object' or ' objects')..(gone.robots and ' marked for the robots to take away' or ' removed')
+          ..(gone.kept_by_hand>0 and (', '..gone.kept_by_hand..' placed by hand left standing') or '')..'. Its square is free land.')
+      end
       if s.parent_template then review.changes(s.parent_template,true) end
       refresh(p,s)
       if s.override_selected then review.show(p,s,s.override_selected) end
@@ -420,7 +426,7 @@ handle_click=function(e)
     if t.action=='slot_eligible' and not e.data then return end
     if t.action=='slot_assign' and not e.data then e.data={value=t.value} end
     local expensive={cleanup_templates=true,edit_commit=true,edit_discard=true,change_reset=true,patch_accept=true,patch_commit=true,patch_discard=true,
-      hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,slot_apply=true,slot_delete=true,slot_move=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
+      hand_stitch=true,placement_confirm=true,apply_order=true,remove_confirm=true,metadata_save=true,rebuild_instance=true,create_instance=true,instance_delete=true,slot_apply=true,slot_delete=true,slot_move=true,anchor_apply=true,edit_checkout=true,edit_bind_blueprint=true,edit_refresh_blueprint=true}
     if not job and (t.action=='slot_add' or t.action=='slot_eligible') then local count=#(s.parent_template.slot_definitions or {})+(t.action=='slot_add' and 1 or 0);local eligible=t.action=='slot_eligible' and e.data.value or false;local ok,reason=Slots.can_configure(s.parent_template,count,eligible);if not ok then p.print(reason);refresh(p,s);return end end
     if t.action=='metadata_save' and not job then local ok,reason=metadata.validate(p);if not ok then p.print(reason);return end end
     if not job and (t.action=='change_reset' or t.action=='patch_accept' or t.action=='patch_commit' or t.action=='patch_discard')
@@ -524,6 +530,19 @@ handle_click=function(e)
       local cell=R.create_instance(p,t.position or p.position)
       if job and cell then job.result={cell_id=cell.id} end
       sync(p,s);refresh(p,s)
+    elseif a=='instance_delete_ask' then
+      local cell=s.camera_area
+      if cell then
+        R.scan_patches({cell})
+        local counts=InstanceDelete.counts(R,cell,p.force)
+        counts.cell=cell.id;s.instance_delete_ask=counts
+      end
+      refresh(p,s)
+    elseif a=='instance_delete_cancel' then s.instance_delete_ask=nil;refresh(p,s)
+    elseif a=='instance_delete' then
+      s.instance_delete_ask=nil
+      R.delete_instance(p,t.id,t.keep_hand)
+      if not job then sync(p,s);refresh(p,s) end
     elseif a=='show_usages' then usages.show(p,s)
     elseif a=='usages_close' then usages.close(p)
     elseif a=='usage_focus' then usages.focus(p,s,t.index);ui.build(p,s)
