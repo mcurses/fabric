@@ -10,6 +10,7 @@ local InstantRetirement=require('__fabric-ui-playground__/instant_retirement')
 local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
 local ReferenceClaims=require('__fabric-ui-playground__/reference_claims')
 local Links=require('__fabric-ui-playground__/link_ports')
+local Floor=require('__fabric-ui-playground__/floor')
 local InstanceDelete=require('__fabric-ui-playground__/instance_delete')
 local M={}
 local function queue(task)
@@ -106,6 +107,9 @@ function M.retire_world_rows()
 end
 function M.store() return storage.fabric_snapshot end
 function M.template(id) return M.store().templates[id] end
+-- The grid template whose floor T's Base grid row shows, and the tile its World instances get (nil: no floor).
+function M.floor_grid(t) return t and t.origin_id and M.store().templates[t.origin_id] end
+function M.world_floor() local db=M.store();return Floor.tile(db.world_origin and db.templates[db.world_origin]) end
 function M.ref_name(ref)
   if ref.neighbor_group then return "Neighbors" end
   if ref.neighbor then local c=M.store().cells[ref.neighbor];return 'Neighbor · '..c.name end
@@ -266,7 +270,7 @@ function M.wins_signature(ref) return stable(ref.wins or {}) end
 -- change, and the editor said "1 pending changes" while nothing was to store (fuzz, seed 29).
 function M.refs_changed(t) return ref_signature(t.children)~=ref_signature(t.committed_refs) end
 function M.dirty(t)
-  if t.draft_dirty or M.refs_changed(t) or Links.pending(t) then return true end
+  if t.draft_dirty or M.refs_changed(t) or Links.pending(t) or Floor.pending(t,M.floor_grid(t)) then return true end
   return false
 end
 function M.check_dirty(t)
@@ -2237,7 +2241,8 @@ function M.run_task(player,task,background)
         if not cache[cell.id] then tasks[#tasks+1]={kind='generate_region',surface=sf,bounds=cell.bounds} end
         if not robots then
           tasks[#tasks+1]={kind='world_fresh',cell=cell.id}
-          tile_tasks(tasks,sf,cell.bounds,'refined-concrete')
+          local tile=M.world_floor() -- the grid's floor (floor.lua); none lays nothing
+          if tile then tile_tasks(tasks,sf,cell.bounds,tile) end
         end
       end
       if tx and tx.planning then
@@ -2687,9 +2692,10 @@ function M.run_task(player,task,background)
     local partial=task.additions or (task.shadow and job.shadow_plans[cell.id])
     if job.build_mode=='robots' then
       if not cell.baseline or not partial then cell.tiles_ignored=true end
-    elseif not partial then cell.tiles_ignored=false end
+    elseif not partial or not cell.baseline then cell.tiles_ignored=M.world_floor()==nil end -- with no floor the ground is no change
     if task.shadow or not cell.baseline then cell.capture_rev=M.CAPTURE_REV end
-    local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots')
+    if not cell.baseline and job.build_mode~='robots' then cell.floor_laid=M.world_floor() or 'none' end
+    local current, observed, sources = S.capture(db.world_surface,player.force,cell.bounds,cell.center,nil,job.build_mode=='robots' or cell.tiles_ignored==true)
     local additions=task.additions or (task.shadow and job.shadow_plans[cell.id])
     if additions then
       cell.baseline=cell.baseline or S.empty()
@@ -2811,6 +2817,8 @@ function M.commit(player,t,own_override,library_source)
       and stable(previous.slot_definitions)==stable(t.slot_definitions or {})
       and previous.slot_eligible==(t.slot_eligible or false) and stable(previous.slot_anchor)==stable(t.slot_anchor)
       and not Links.pending(t)
+  -- The floor is the grid's, not this template's: storing it is no new version, and the World follows by itself.
+  if Floor.commit(t,M.floor_grid(t)) then M.store().floor_report=nil end
   local drafts={}
   if not unchanged then
     for _,other in ipairs(M.catalog()) do if other~=t and other.area and M.depends(other.id,t.id,nil,true) then drafts[other.id]=M.capture(other) end end
@@ -2874,6 +2882,7 @@ function M.checkout(player,t,version)
 end
 function M.discard(player,t)
   Links.discard(t)
+  Floor.discard(t)
   t.children=S.copy(t.committed_refs);t.edit_version=t.version;t.draft_dirty=false;M.render_editor(player,t)
 end
 function M.usage_counts()
@@ -3115,7 +3124,7 @@ end
 local fresh_ignored={resource=true,['item-entity']=true,['highlight-box']=true,character=true,['character-corpse']=true,
   ['construction-robot']=true,['logistic-robot']=true,corpse=true,['rail-remnants']=true,fire=true,explosion=true,
   smoke=true,['smoke-with-trigger']=true,['particle-source']=true,projectile=true,beam=true,stream=true,sticker=true,
-  ['speech-bubble']=true,['artillery-flare']=true,lightning=true}
+  ['speech-bubble']=true,['artillery-flare']=true,lightning=true,['tile-ghost']=true} -- a floor ordered there blocks no object
 local fresh_nature={tree=true,['simple-entity']=true,cliff=true,fish=true}
 function M.fresh_obstacle(db,entity,bounds,force,transfers)
   if not entity.valid or fresh_ignored[entity.type] or not S.inside(entity.position,bounds) then return nil end
@@ -3297,9 +3306,10 @@ function M.on_chunk(surface,bounds)
   if surface==db.world_surface then
     if db.attached or db.build_mode=='robots' then return end
     floor(surface,bounds,'grass-1')
-    for _,cell in ipairs(db.cells) do if S.intersects(cell.bounds,bounds) then
+    local tile=M.world_floor()
+    for _,cell in ipairs(db.cells) do if tile and S.intersects(cell.bounds,bounds) then
       local a=cell.bounds
-      floor(surface,{left_top={x=math.max(a.left_top.x,bounds.left_top.x),y=math.max(a.left_top.y,bounds.left_top.y)},right_bottom={x=math.min(a.right_bottom.x,bounds.right_bottom.x),y=math.min(a.right_bottom.y,bounds.right_bottom.y)}},'refined-concrete')
+      floor(surface,{left_top={x=math.max(a.left_top.x,bounds.left_top.x),y=math.max(a.left_top.y,bounds.left_top.y)},right_bottom={x=math.min(a.right_bottom.x,bounds.right_bottom.x),y=math.min(a.right_bottom.y,bounds.right_bottom.y)}},tile)
     end end
     return
   end
@@ -3446,4 +3456,10 @@ end
 Slots.bind(M)
 Links.bind(M)
 M.links=Links
+M.floor=Floor
+-- The World follows the grid's floor, one block per call (floor.lua); a square whose tiles Fabric reads is left be.
+function M.follow_floor()
+  local db=M.store();if not (db and db.ready and db.world_origin and db.world_surface) then return nil end
+  return Floor.follow(db,function(cell) return not tiles_ignored(db,cell) end)
+end
 return M

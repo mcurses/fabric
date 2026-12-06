@@ -280,7 +280,8 @@ local function in_the_way(surface, force, entity, center, ignore, out)
   local proto = prototypes.entity[entity.name]
   local rail = proto.type:find('rail', 1, true)
   local function note(actual)
-    if not actual.valid or #found >= 2 or ignored(ignore, actual) then return end
+    -- A tile ghost (the grid's floor or landfill ordered for the robots) lies under objects, never in their way.
+    if not actual.valid or actual.type == 'tile-ghost' or #found >= 2 or ignored(ignore, actual) then return end
     local ghost = actual.type == 'entity-ghost'
     if ghost and actual.force.name == 'Fabric Preview' then return end
     local label = (ghost and 'a ghost of ' .. actual.ghost_name or actual.name) .. ' at (' .. actual.position.x .. ', ' .. actual.position.y .. ')'
@@ -545,7 +546,7 @@ function M.place(surface, force, part, receipts, deferred_rails)
       local seen = {}
       for _, search in ipairs{{position = position}, {position = position, radius = 0.5}} do
         for _, actual in ipairs(surface.find_entities_filtered(search)) do
-          local label = actual.valid and (actual.type == 'entity-ghost' and 'ghost ' or '') .. world_key(actual)
+          local label = actual.valid and actual.type ~= 'tile-ghost' and (actual.type == 'entity-ghost' and 'ghost ' or '') .. world_key(actual)
           if label and not seen[label] then seen[label] = true; occupants[#occupants + 1] = label end
         end
       end

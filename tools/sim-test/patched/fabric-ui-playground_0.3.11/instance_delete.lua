@@ -278,6 +278,13 @@ function M.run(R,player,task,job)
         elseif not e.to_be_deconstructed() then e.order_deconstruction(force) end
       end
     end
+    -- The grid's floor (floor.lua) goes back to the ground under it, taken up by the robots.
+    local floor=R.world_floor()
+    if floor then
+      for _,tile in ipairs(db.world_surface.find_tiles_filtered{area=cell.bounds,name=floor}) do
+        if tile.hidden_tile and not tile.to_be_deconstructed(force) then tile.order_deconstruction(force) end
+      end
+    end
   end
   -- What the neighbours reach into the square stays, now as a part outside every square.
   job.transferred_outer=job.transferred_outer or {}

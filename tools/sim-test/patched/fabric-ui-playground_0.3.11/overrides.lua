@@ -84,6 +84,8 @@ function M.changes(t,force)
   if R.refs_changed(t) then changes[#changes+1]={kind='References',reference=true,what=M.reference_changes(t)} end
   -- A roboport marked or unmarked as neighbour link is one change each (link_ports.lua).
   for _,c in ipairs(R.links.changes(t)) do changes[#changes+1]=c end
+  -- The grid's floor chosen on the Base grid row (floor.lua): one change, shown in words like the references'.
+  for _,c in ipairs(R.floor.changes(t,R.floor_grid(t))) do c.reference=true;changes[#changes+1]=c end
   t.review_cache=changes
   return changes
 end
@@ -189,7 +191,8 @@ function M.show(player,state,id)
     kind.style.width=78
     if c.reference then
       local what=row.add{type='label',caption=c.what or ''};what.style.maximal_width=240;what.style.single_line=true
-      what.tooltip='Changed among the references since the last Stitch: '..(c.what or '')..'. Their rows in the Edit window show each one.'
+      what.tooltip=c.floor and (c.what..'. Stitch stores it for the grid and every instance on it follows; the floor switch on the Base grid row takes it back.')
+        or ('Changed among the references since the last Stitch: '..(c.what or '')..'. Their rows in the Edit window show each one.')
       kind.tooltip=what.tooltip
     end
     -- A "No room" row: where it is, what is in the way now, and one button that builds the object once the spot is free.
@@ -304,6 +307,7 @@ function M.edit(player,state,id,change,action)
   if editing then
     if action=='change_reset' then
       if selected[1].link then R.links.revert(source,selected[1])
+      elseif selected[1].floor then R.floor.discard(source);source.review_cache=nil
       elseif selected[1].reference then
         -- Taking the reference change back also takes its built objects out of the editor.
         local own=R.capture(source);source.children=S.copy(source.committed_refs);R.render_editor(player,source,own)

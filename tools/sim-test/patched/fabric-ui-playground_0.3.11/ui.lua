@@ -574,10 +574,10 @@ function M.grid_row(root,t)
   local contents=frame.add{type='flow',name='contents',direction='horizontal'}
   contents.style.height=28;contents.style.horizontal_spacing=4;contents.style.vertical_align='center'
   local icon=contents.add{type='sprite',name='icon',sprite=origin.icon or 'item/blueprint'};icon.style.size=28;icon.style.stretch_image_to_widget_size=true
-  -- 388 inside the frame: the icon, three switches of 28 and four gaps of 4 leave 260 for the name.
+  -- 388 inside the frame: the icon, four switches of 28 and five gaps of 4 leave 228 for the name.
   local label=contents.add{type='label',name='grid_name',caption='Base grid · '..name,style='bold_label'}
-  label.style.width=260;label.style.height=28;label.style.single_line=true;label.style.vertical_align='center'
-  for _,b in ipairs{{'grid_show','fabric-ui-eye','toggle_underlay'},{'grid_built','utility/ghost_cursor','grid_built'},{'grid_restore','utility/reset','restore_grid'}} do
+  label.style.width=228;label.style.height=28;label.style.single_line=true;label.style.vertical_align='center'
+  for _,b in ipairs{{'grid_show','fabric-ui-eye','toggle_underlay'},{'grid_built','utility/ghost_cursor','grid_built'},{'grid_floor','tile/refined-concrete','grid_floor'},{'grid_restore','utility/reset','restore_grid'}} do
     contents.add{type='sprite-button',name=b[1],sprite=b[2],style='tool_button',tags={action=b[3]}}.style.size=28
   end
   M.refresh_grid_row(root,t)
@@ -595,6 +595,14 @@ function M.refresh_grid_row(root,t)
   c.grid_built.toggled=display=='built'
   c.grid_built.tooltip=display=='built' and ('The base grid is really built here, with power and roboport range; you can remove its parts to build there. Click to show it as ghosts. '..own)
     or ('The base grid is '..(hidden and 'hidden' or 'shown as ghosts')..' here. Click to build it here for real. '..own)
+  -- The grid's floor (floor.lua): a setting of the grid, an edit until Stitch, followed by every instance on it.
+  local grid=runtime.floor_grid(t);local Floor=runtime.floor
+  local floor,stored=Floor.edited(t,grid),Floor.stored(grid)
+  local pending=Floor.pending(t,grid)
+  c.grid_floor.toggled=floor~='none'
+  c.grid_floor.tooltip=(floor~='none' and ('Floor: '..Floor.caption(floor)..'. Every instance on '..grid.name..' gets it in its square, laid at once or as ghosts for the robots, on natural ground only. Click for no floor.')
+    or ('Floor: none. Instances on '..grid.name..' get no floor; what was laid or ordered stays. Click to lay refined concrete.'))
+    ..(pending and (' Changed from '..Floor.caption(stored):lower()..': one pending change, stored for the grid by Stitch, undone by Discard.') or ' Changing it is an edit: Stitch stores it for the grid.')
   local state=runtime.grid_restorable(t)
   local reason
   if display~='built' then reason=hidden and 'The base grid is hidden here: there is nothing built to restore. Show it with the eye first.'

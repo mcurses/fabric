@@ -205,6 +205,12 @@ events.on_event(defines.events.on_tick,function(e)
     for _,cell in ipairs(R.store().cells or {}) do R.complete_owners(cell) end
   end
   if e.tick%60==0 then jobs.sweep_marks() end
+  if e.tick%10==3 and not storage.fabric_job and R.store() then
+    -- The World follows the grid's floor (floor.lua), one block at a time: after a Stitch that changed it, for a new
+    -- instance built by robots, and once for the instances of older saves that never got it. Said once, when done.
+    local line=R.follow_floor()
+    if line then for _,p in pairs(game.players) do if participates(p) then p.print('[Fabric] '..line) end end end
+  end
   if (storage.fabric_world_repair_rev or 0)<R.CAPTURE_REV and storage.players and not storage.fabric_job and R.store() and R.store().world_cell_cache_v2 then
     -- Once per save: an older version let a neighbour's outward parts replace an instance's own objects, and built
     -- outward parts around trees. The world is rendered once more by the present rules (Instant build only; in
@@ -614,6 +620,10 @@ handle_click=function(e)
       end
     elseif a=='grid_built' then
       if s.parent_template then R.toggle_grid_built(p,s.parent_template);ui.refresh_rows(p,s) end
+    elseif a=='grid_floor' then
+      -- The grid's floor: an edit, counted and stored by Stitch (floor.lua), so the summary and its count follow.
+      local template=s.parent_template
+      if template and R.floor_grid(template) then R.floor.toggle(template,R.floor_grid(template));refresh(p,s) end
     elseif a=='restore_grid' then
       if s.parent_template then
         local line=R.restore_grid(p,s.parent_template)

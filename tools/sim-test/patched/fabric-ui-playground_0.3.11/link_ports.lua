@@ -11,6 +11,7 @@
 -- stands: *"marked roboports in the grid template -> yes, no default spot"* (Max, 2026-12-06).
 local S=require('__fabric-ui-playground__/snapshots')
 local RobotBuilder=require('__fabric-ui-playground__/robot_builder')
+local Floor=require('__fabric-ui-playground__/floor')
 local M={}
 local R
 function M.bind(runtime) R=runtime end
@@ -190,11 +191,12 @@ end
 
 -- The World.
 local function db() return storage.fabric_snapshot end
--- An instance is finished when its robot plan is closed: every part of it stands. This decides when its own link
--- retires; it does not decide which neighbour may build the link (see `network` below).
+-- An instance is finished when its robot plan is closed and its floor laid: every part of it stands, and the
+-- grid's floor (floor.lua) is down. This decides when its own link retires; it does not decide which neighbour may
+-- build the link (see `network` below).
 function M.finished(cell)
   local work=RobotBuilder.work()
-  return cell.baseline~=nil and not (work and work.scopes and work.scopes[cell.id])
+  return cell.baseline~=nil and not (work and work.scopes and work.scopes[cell.id]) and not Floor.waiting(db(),cell)
 end
 -- A placed link roboport is Fabric's own record: never read as part of a square (not a change, not "Placed by hand",
 -- never stitched into a template). S.capture asks this for every object it reads.
@@ -228,7 +230,8 @@ end
 local function gps(store,p) return '[gps='..p.x..','..p.y..','..store.world_surface.name..']' end
 local ignored={resource=true,['item-entity']=true,character=true,['construction-robot']=true,['logistic-robot']=true,
   corpse=true,['rail-remnants']=true,fire=true,explosion=true,smoke=true,['smoke-with-trigger']=true,
-  ['particle-source']=true,projectile=true,beam=true,stream=true,sticker=true,['speech-bubble']=true,['highlight-box']=true}
+  ['particle-source']=true,projectile=true,beam=true,stream=true,sticker=true,['speech-bubble']=true,['highlight-box']=true,
+  ['tile-ghost']=true}
 local nature={tree=true,['simple-entity']=true,cliff=true,fish=true}
 local function neighbour_at(store,cell,side)
   local step=STEP[side]
